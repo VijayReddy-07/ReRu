@@ -642,6 +642,52 @@ fn unverified_batch_is_rejected_on_restart_when_sync_and_rollback_both_fail() {
 }
 
 #[test]
+fn unverified_batch_is_rejected_on_restart_when_exec_sync_and_rollback_both_fail() {
+    let path = path();
+    let filename = path.to_str().unwrap();
+    let safe_length;
+    {
+        let server = Server::start_with_env(
+            &["--appendonly", filename],
+            &[("RERU_AOF_FAULTS", "commit_sync=2,truncate=1")],
+        );
+        let mut client = Client::new(&server);
+        assert_eq!(
+            client.call(&[b"SET", b"acknowledged", b"prefix", b"PX", b"60000"]),
+            ok()
+        );
+        safe_length = std::fs::metadata(&path).unwrap().len();
+        assert_eq!(client.call(&[b"MULTI"]), ok());
+        for command in [
+            &[b"SET".as_slice(), b"k", b"v"][..],
+            &[b"SET".as_slice(), b"acknowledged", b"changed"][..],
+        ] {
+            assert_eq!(client.call(command), Reply::Simple(b"QUEUED".to_vec()));
+        }
+        assert!(matches!(
+            client.call(&[b"EXEC"]),
+            Reply::Error(message) if message.starts_with(b"MISCONF")
+        ));
+        // The truncation failed, so the rejected batch is still on disk.
+        assert!(std::fs::metadata(&path).unwrap().len() > safe_length);
+        let info = persistence_info(&mut client);
+        info_has(&info, "aof_write_state", "repairable");
+        info_has(&info, "aof_last_synced_size", safe_length);
+    }
+    {
+        let server = Server::start_with(&["--appendonly", filename]);
+        let mut client = Client::new(&server);
+        assert_eq!(client.call(&[b"GET", b"k"]), Reply::Bulk(None));
+        assert_eq!(client.call(&[b"GET", b"acknowledged"]), bulk(b"prefix"));
+        assert!(
+            matches!(client.call(&[b"PTTL", b"acknowledged"]), Reply::Integer(ttl) if ttl > 0 && ttl <= 60000)
+        );
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), safe_length);
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn failed_truncation_blocks_mutations_until_repair_succeeds() {
     let path = path();
     let filename = path.to_str().unwrap();

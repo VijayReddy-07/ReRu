@@ -13,6 +13,8 @@ static REWRITE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 const HEALTHY: u8 = 0;
 const REPAIRABLE: u8 = 1;
 const NEEDS_REWRITE: u8 = 2;
+// Same encoded length as EXEC, so it can replace a commit marker in place.
+const VOIDED_COMMIT: &[u8] = b"VOID";
 
 pub struct Rewrite {
     running: AtomicBool,
@@ -76,17 +78,18 @@ impl State {
     }
 
     #[cfg(debug_assertions)]
-    fn append_faults(&self) -> (bool, bool) {
+    fn append_faults(&self) -> (bool, bool, bool) {
         let attempt = self.faults.append_attempts.fetch_add(1, Ordering::Relaxed) + 1;
         (
             self.faults.short_write_at == Some(attempt),
             self.faults.sync_at == Some(attempt),
+            self.faults.commit_sync_at == Some(attempt),
         )
     }
 
     #[cfg(not(debug_assertions))]
-    fn append_faults(&self) -> (bool, bool) {
-        (false, false)
+    fn append_faults(&self) -> (bool, bool, bool) {
+        (false, false, false)
     }
 
     #[cfg(debug_assertions)]
@@ -116,6 +119,7 @@ impl State {
 struct FaultInjection {
     short_write_at: Option<u64>,
     sync_at: Option<u64>,
+    commit_sync_at: Option<u64>,
     truncate_remaining: AtomicU64,
     append_attempts: AtomicU64,
 }
@@ -125,6 +129,7 @@ impl FaultInjection {
     fn from_env() -> Self {
         let mut short_write_at = None;
         let mut sync_at = None;
+        let mut commit_sync_at = None;
         let mut truncate_remaining = 0;
         if let Ok(value) = std::env::var("RERU_AOF_FAULTS") {
             for setting in value.split(',') {
@@ -140,6 +145,7 @@ impl FaultInjection {
                 match name.trim() {
                     "short_write" => short_write_at = Some(count),
                     "sync" => sync_at = Some(count),
+                    "commit_sync" => commit_sync_at = Some(count),
                     "truncate" => truncate_remaining = count,
                     _ => {}
                 }
@@ -148,6 +154,7 @@ impl FaultInjection {
         Self {
             short_write_at,
             sync_at,
+            commit_sync_at,
             truncate_remaining: AtomicU64::new(truncate_remaining),
             append_attempts: AtomicU64::new(0),
         }
@@ -714,6 +721,16 @@ fn rollback(path: &Path, state: &State) -> io::Result<()> {
     Ok(())
 }
 
+// Turn the batch back into an open transaction, which replay discards.
+// This overwrites in place and so does not depend on truncation working.
+fn void_commit(file: &mut File, offset: u64) -> io::Result<()> {
+    let mut marker = Vec::new();
+    command(&mut marker, &[VOIDED_COMMIT]);
+    file.seek(SeekFrom::Start(offset))?;
+    file.write_all(&marker)?;
+    file.sync_data()
+}
+
 fn append_inner(
     path: &Path,
     changed_keys: &[Vec<u8>],
@@ -756,7 +773,7 @@ fn append_inner(
     let mut commit = Vec::new();
     command(&mut commit, &[b"EXEC"]);
     file.seek(SeekFrom::Start(synced))?;
-    let (short_write, fail_sync) = state.append_faults();
+    let (short_write, fail_sync, fail_commit_sync) = state.append_faults();
     if short_write {
         let half = body.len() / 2;
         file.write_all(&body[..half])?;
@@ -767,16 +784,29 @@ fn append_inner(
         return Err(io::Error::other("injected AOF sync failure"));
     }
     file.sync_data()?;
-    file.write_all(&commit)?;
-    file.sync_data()?;
     let body_end = synced
         .checked_add(body.len() as u64)
         .ok_or_else(|| invalid("AOF position overflow"))?;
     let expected = body_end
         .checked_add(commit.len() as u64)
         .ok_or_else(|| invalid("AOF position overflow"))?;
-    if file.metadata()?.len() != expected {
-        return Err(invalid("AOF length differs after append"));
+    let committed = (|| {
+        file.write_all(&commit)?;
+        if fail_commit_sync {
+            return Err(io::Error::other("injected AOF commit sync failure"));
+        }
+        file.sync_data()?;
+        if file.metadata()?.len() != expected {
+            return Err(invalid("AOF length differs after append"));
+        }
+        Ok(())
+    })();
+    if let Err(error) = committed {
+        // Replay would accept this batch if the later truncation also failed.
+        if let Err(void_error) = void_commit(&mut file, body_end) {
+            eprintln!("AOF commit marker could not be voided ({error}): {void_error}");
+        }
+        return Err(error);
     }
     state.last_synced_pos.store(expected, Ordering::Release);
     Ok(())
