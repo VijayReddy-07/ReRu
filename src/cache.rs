@@ -749,14 +749,12 @@ fn getrange(command: &[Vec<u8>], store: &Store) -> Vec<u8> {
 }
 
 fn setrange(command: &[Vec<u8>], store: &Store) -> Vec<u8> {
-    let offset = match protocol::parse_int(&command[2]) {
-        Some(value) if value < 0 => return protocol::error("offset is out of range"),
-        Some(value) => usize::try_from(value).ok(),
-        None => None,
-    };
-    let Some(offset) = offset else {
+    let Some(offset) = protocol::parse_int(&command[2]) else {
         return protocol::error("value is not an integer or out of range");
     };
+    if offset < 0 {
+        return protocol::error("offset is out of range");
+    }
     let key = &command[1];
     let mut entries = store.entries.lock().unwrap();
     remove_expired(&mut entries, key);
@@ -776,6 +774,9 @@ fn setrange(command: &[Vec<u8>], store: &Store) -> Vec<u8> {
         )
         .into_bytes();
     }
+    let Ok(offset) = usize::try_from(offset) else {
+        return protocol::error("string exceeds ReRu 64 MiB limit");
+    };
     let Some(end) = offset.checked_add(command[3].len()) else {
         return protocol::error("string exceeds ReRu 64 MiB limit");
     };

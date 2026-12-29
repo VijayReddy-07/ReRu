@@ -898,9 +898,21 @@ fn setrange_offset_errors_preserve_value() {
         );
         assert_eq!(c.call(&[b"GET", b"k"]), bulk(b"original"));
     }
+    for offset in [
+        b"bad".as_slice(),
+        b"-9223372036854775809",
+        b"9223372036854775808",
+    ] {
+        assert_eq!(
+            c.call(&[b"SETRANGE", b"k", offset, b"v"]),
+            Reply::Error(b"ERR value is not an integer or out of range".to_vec())
+        );
+        assert_eq!(c.call(&[b"GET", b"k"]), bulk(b"original"));
+    }
+    assert_eq!(c.call(&[b"SETRANGE", b"k", b"4294967296", b""]), integer(8));
     assert_eq!(
-        c.call(&[b"SETRANGE", b"k", b"bad", b"v"]),
-        Reply::Error(b"ERR value is not an integer or out of range".to_vec())
+        c.call(&[b"SETRANGE", b"k", b"4294967296", b"v"]),
+        Reply::Error(b"ERR string exceeds ReRu 64 MiB limit".to_vec())
     );
     assert_eq!(c.call(&[b"GET", b"k"]), bulk(b"original"));
 }
