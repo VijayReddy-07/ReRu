@@ -749,11 +749,14 @@ fn getrange(command: &[Vec<u8>], store: &Store) -> Vec<u8> {
 }
 
 fn setrange(command: &[Vec<u8>], store: &Store) -> Vec<u8> {
-    let offset =
-        match protocol::parse_int(&command[2]).and_then(|value| usize::try_from(value).ok()) {
-            Some(offset) => offset,
-            None => return protocol::error("value is not an integer or out of range"),
-        };
+    let offset = match protocol::parse_int(&command[2]) {
+        Some(value) if value < 0 => return protocol::error("offset is out of range"),
+        Some(value) => usize::try_from(value).ok(),
+        None => None,
+    };
+    let Some(offset) = offset else {
+        return protocol::error("value is not an integer or out of range");
+    };
     let key = &command[1];
     let mut entries = store.entries.lock().unwrap();
     remove_expired(&mut entries, key);

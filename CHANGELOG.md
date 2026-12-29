@@ -85,6 +85,9 @@ Because ReRu is pre-1.0, minor versions may include breaking changes.
 
 ### Fixed
 
+- Match Redis errors for conflicting `ZADD` options, multiple pairs with
+  `ZADD INCR`, negative `SETRANGE` offsets and extra `BITOP NOT` sources.
+
 - The Docker image builds again. It had failed since the benchmark suite was
   added.
 - `COMMAND INFO` reports no key positions for `SLOWLOG` and its subcommands.

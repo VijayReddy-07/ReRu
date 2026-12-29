@@ -164,6 +164,13 @@ reply elements. `HINCRBYFLOAT` uses Rust `f64`
 arithmetic, so last-digit results can differ from Redis long-double arithmetic.
 `INCRBYFLOAT` has the same precision limitation. Both reject nonfinite input
 and overflow without changing the stored value.
+
+`ZADD` checks for complete score/member pairs before reporting conflicting
+options, then checks the `INCR` pair count before parsing scores.
+`SETRANGE` distinguishes negative offsets from invalid integers, and `BITOP NOT`
+rejects extra sources before checking their types. These errors leave the
+destination unchanged.
+
 `HSCAN`, `SSCAN`, and `ZSCAN` currently use sorted offset cursors, rebuilding
 their index for each call. They apply `MATCH` after page selection and accept
 `COUNT` as a page size; concurrent edits may repeat or skip elements. `HSCAN`

@@ -885,3 +885,22 @@ fn getex_validates_expiry_after_the_key_lookup() {
     );
     assert_eq!(c.call(&[b"TTL", b"k"]), integer(10));
 }
+
+#[test]
+fn setrange_offset_errors_preserve_value() {
+    let server = common::Server::start();
+    let mut c = Client::new(&server);
+    assert_eq!(c.call(&[b"SET", b"k", b"original"]), ok());
+    for value in [b"v".as_slice(), b""] {
+        assert_eq!(
+            c.call(&[b"SETRANGE", b"k", b"-1", value]),
+            Reply::Error(b"ERR offset is out of range".to_vec())
+        );
+        assert_eq!(c.call(&[b"GET", b"k"]), bulk(b"original"));
+    }
+    assert_eq!(
+        c.call(&[b"SETRANGE", b"k", b"bad", b"v"]),
+        Reply::Error(b"ERR value is not an integer or out of range".to_vec())
+    );
+    assert_eq!(c.call(&[b"GET", b"k"]), bulk(b"original"));
+}
