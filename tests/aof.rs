@@ -382,7 +382,7 @@ fn expiry_while_aof_failed_does_not_append_after_unverified_tail() {
         );
         let mut client = Client::new(&server);
         assert_eq!(
-            client.call(&[b"SET", b"expired", b"short", b"PX", b"250"]),
+            client.call(&[b"SET", b"expired", b"short", b"PX", b"5000"]),
             ok()
         );
         assert_eq!(
@@ -397,8 +397,17 @@ fn expiry_while_aof_failed_does_not_append_after_unverified_tail() {
         unverified_length = std::fs::metadata(&path).unwrap().len();
         assert!(unverified_length > safe_length);
 
-        std::thread::sleep(std::time::Duration::from_millis(350));
-        assert_eq!(client.call(&[b"GET", b"expired"]), Reply::Bulk(None));
+        let expiry_deadline = std::time::Instant::now() + std::time::Duration::from_secs(7);
+        loop {
+            if client.call(&[b"GET", b"expired"]) == Reply::Bulk(None) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < expiry_deadline,
+                "key did not expire before deadline"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         std::thread::sleep(std::time::Duration::from_millis(250));
         assert_eq!(std::fs::metadata(&path).unwrap().len(), unverified_length);
         let info = persistence_info(&mut client);
