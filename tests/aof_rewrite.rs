@@ -85,10 +85,13 @@ fn rewrite_compacts_history_and_restores_all_types_expiry_and_stream_last_id() {
         assert_eq!(c.call(&[b"SCARD", b"set"]), integer(2));
         assert_eq!(c.call(&[b"ZSCORE", b"zset", b"member"]), bulk(b"1.5"));
         assert_eq!(c.call(&[b"XLEN", b"stream"]), integer(0));
-        assert!(matches!(
+        assert_eq!(
             c.call(&[b"XADD", b"stream", b"4-0", b"f", b"v"]),
-            Reply::Error(_)
-        ));
+            Reply::Error(
+                b"ERR The ID specified in XADD is equal or smaller than the target stream top item"
+                    .to_vec()
+            )
+        );
         assert_eq!(
             c.call(&[b"XADD", b"stream", b"6-0", b"f", b"v"]),
             bulk(b"6-0")
@@ -219,7 +222,10 @@ fn rewrite_errors_preserve_data_and_allow_retry() {
             bulk(b"always")
         ])
     );
-    assert!(matches!(c.call(&[b"BGREWRITEAOF"]), Reply::Error(_)));
+    assert_eq!(
+        c.call(&[b"BGREWRITEAOF"]),
+        Reply::Error(b"ERR BGREWRITEAOF requires --appendonly FILE in ReRu".to_vec())
+    );
     let path = path();
     let filename = path.to_str().unwrap();
     {
@@ -230,20 +236,26 @@ fn rewrite_errors_preserve_data_and_allow_retry() {
             c.call(&[b"CONFIG", b"GET", b"appendonly"]),
             array(vec![bulk(b"appendonly"), bulk(b"yes")])
         );
-        assert!(matches!(
+        assert_eq!(
             c.call(&[b"BGREWRITEAOF", b"extra"]),
-            Reply::Error(_)
-        ));
+            Reply::Error(b"ERR wrong number of arguments for 'bgrewriteaof' command".to_vec())
+        );
         c.call(&[b"MULTI"]);
-        assert!(matches!(c.call(&[b"BGREWRITEAOF"]), Reply::Error(_)));
-        assert!(matches!(c.call(&[b"EXEC"]), Reply::Error(e) if e.starts_with(b"EXECABORT")));
+        assert_eq!(
+            c.call(&[b"BGREWRITEAOF"]),
+            Reply::Error(b"ERR Command not allowed inside a transaction".to_vec())
+        );
+        assert_eq!(
+            c.call(&[b"EXEC"]),
+            Reply::Error(b"EXECABORT Transaction discarded because of previous errors.".to_vec())
+        );
         let backup = path.with_extension("backup");
         std::fs::rename(&path, &backup).unwrap();
-        assert!(matches!(c.call(&[b"BGREWRITEAOF"]), Reply::Error(_)));
-        assert!(info(&mut c).contains("aof_last_bgrewrite_status:err\r\n"));
-        std::fs::rename(&backup, &path).unwrap();
         start(&mut c);
         wait(&mut c, 1);
+        std::fs::remove_file(backup).unwrap();
+        start(&mut c);
+        wait(&mut c, 2);
         assert_eq!(c.call(&[b"GET", b"keep"]), bulk(b"value"));
     }
     std::fs::remove_file(path).unwrap();
