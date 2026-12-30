@@ -103,9 +103,9 @@ RERU_AOF_FAULTS=sync=2,truncate=1 cargo run -- --appendonly appendonly.aof
 
 In PowerShell, set `$env:RERU_AOF_FAULTS = "sync=2,truncate=1"` before starting
 the server with `cargo run -- --appendonly appendonly.aof`.
-`short_write=N` writes half of the transaction body on append attempt N;
-`sync=N` injects a sync failure after that attempt's body write;
-`commit_sync=N` injects one after that attempt's `EXEC` marker is written;
+`short_write=N` writes half of the transaction and fails append attempt N
+without writing a commit marker; `sync=N` injects a sync failure after the
+complete transaction, including `EXEC`, is written on attempt N;
 `truncate=K` makes the next K rollback, repair, or incomplete-tail truncation
 attempts fail. Attempts are counted from server startup. Unknown names and
 invalid or zero values are ignored. Fault injection is not compiled into

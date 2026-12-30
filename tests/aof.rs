@@ -789,7 +789,7 @@ fn unverified_batch_is_rejected_on_restart_when_exec_sync_and_rollback_both_fail
     {
         let server = Server::start_with_env(
             &["--appendonly", filename],
-            &[("RERU_AOF_FAULTS", "commit_sync=2,truncate=1")],
+            &[("RERU_AOF_FAULTS", "sync=2,truncate=1")],
         );
         let mut client = Client::new(&server);
         assert_eq!(
@@ -806,7 +806,7 @@ fn unverified_batch_is_rejected_on_restart_when_exec_sync_and_rollback_both_fail
         }
         assert_eq!(
             client.call(&[b"EXEC"]),
-            misconf("injected AOF commit sync failure")
+            misconf("injected AOF sync failure")
         );
         // The truncation failed, so the rejected batch is still on disk.
         assert!(std::fs::metadata(&path).unwrap().len() > safe_length);
