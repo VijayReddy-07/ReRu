@@ -489,6 +489,9 @@ pub(crate) fn take_changed_keys(store: &Store) -> Vec<Vec<u8>> {
 }
 
 pub(crate) fn publish_replica_delta(store: &Store, changed_keys: &[Vec<u8>]) -> io::Result<()> {
+    if changed_keys.is_empty() {
+        return Ok(());
+    }
     let mut replicas = store.replicas.lock().unwrap();
     if replicas.is_empty() {
         return Ok(());
@@ -2544,6 +2547,7 @@ fn main() -> io::Result<()> {
         println!("ReRu {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+
     if args.len() == 2 && matches!(args[1].as_str(), "--help" | "-h") {
         println!("ReRu {}\n{USAGE}\nExperimental Redis-compatible server. See docs/COMPATIBILITY.md for supported behavior.", env!("CARGO_PKG_VERSION"));
         return Ok(());
@@ -2772,4 +2776,111 @@ fn main() -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod aof_rewrite_regression_tests {
+    use super::*;
+    use std::path::Path;
+
+    fn make_store(path: &Path) -> Store {
+        Arc::new(SharedStore {
+            entries: Mutex::new(Dataset::default()),
+            changed: Condvar::new(),
+            waiters: waiters::Queues::default(),
+            command_gate: Mutex::new(()),
+            snapshot_path: None,
+            aof_path: Some(path.to_path_buf()),
+            aof_state: aof::State::default(),
+            aof_rewrite: aof::Rewrite::default(),
+            auth: auth::Settings::new(None),
+            rdb: rdb::Persistence::new(None),
+            replicas: Mutex::new(Vec::new()),
+            read_only: false,
+            watched_keys: Mutex::new(HashMap::new()),
+            pending_keys: Mutex::new(HashSet::new()),
+            staged_keys: Mutex::new(None),
+            eviction: eviction::Eviction::new(0, eviction::Policy::NoEviction),
+            expiry: expiry::Expiry::default(),
+            latency: latency::Monitor::default(),
+            slowlog: slowlog::SlowLog::default(),
+            command_stats: command_stats::CommandStats::default(),
+            clients: Arc::new(clients::Limits::new(usize::MAX)),
+            client_registry: clients::Registry::default(),
+            pubsub: pubsub::Hub::default(),
+            cluster: None,
+            bound_address: "127.0.0.1:0".parse().unwrap(),
+        })
+    }
+
+    #[test]
+    fn blocking_pop_change_survives_rewrite_before_save_and_restart() {
+        let path = std::env::temp_dir().join(format!(
+            "reru-pending-rewrite-{}-{}.aof",
+            std::process::id(),
+            unix_millis()
+        ));
+        let store = make_store(&path);
+        aof::replay(&path, &store).unwrap();
+        {
+            let _gate = store.command_gate.lock().unwrap();
+            assert_eq!(
+                execute_checked(
+                    &[b"RPUSH".to_vec(), b"k".to_vec(), b"x".to_vec()],
+                    &store,
+                    false
+                ),
+                b":1\r\n"
+            );
+            save_and_publish(&store).unwrap();
+        }
+
+        let gate = store.command_gate.lock().unwrap();
+        assert_eq!(
+            aof::bgrewrite(&[b"BGREWRITEAOF".to_vec()], &store),
+            b"+Background append only file rewriting started\r\n"
+        );
+        assert_eq!(
+            execute_checked(
+                &[b"BLPOP".to_vec(), b"k".to_vec(), b"0".to_vec()],
+                &store,
+                false
+            ),
+            b"*2\r\n$1\r\nk\r\n$1\r\nx\r\n"
+        );
+        drop(gate);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while aof::info(&store).contains("aof_rewrite_in_progress:1\r\n") {
+            assert!(Instant::now() < deadline, "AOF rewrite did not finish");
+            std::thread::yield_now();
+        }
+
+        let restarted = make_store(&path);
+        aof::replay(&path, &restarted).unwrap();
+        assert_eq!(
+            execute_checked(&[b"LLEN".to_vec(), b"k".to_vec()], &restarted, false),
+            b":0\r\n"
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn empty_rewrite_delta_does_not_send_a_replica_frame() {
+        let path = std::env::temp_dir().join(format!(
+            "reru-empty-replica-delta-{}-{}.aof",
+            std::process::id(),
+            unix_millis()
+        ));
+        let store = make_store(&path);
+        let (sender, receiver) = mpsc::sync_channel(1);
+        store.replicas.lock().unwrap().push(sender);
+
+        publish_replica_delta(&store, &[]).unwrap();
+
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+    }
 }

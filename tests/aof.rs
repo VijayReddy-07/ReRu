@@ -63,6 +63,19 @@ fn wait_for_missing(client: &mut Client, key: &[u8]) {
     }
 }
 
+fn replica_link_id(client: &mut Client) -> u64 {
+    let Reply::Bulk(Some(bytes)) = client.call(&[b"CLIENT", b"LIST", b"TYPE", b"REPLICA"]) else {
+        panic!("expected CLIENT LIST bulk reply")
+    };
+    let line = String::from_utf8(bytes).unwrap();
+    line.lines()
+        .next()
+        .and_then(|line| line.split_whitespace().next())
+        .and_then(|field| field.strip_prefix("id="))
+        .and_then(|id| id.parse().ok())
+        .expect("primary should have one connected replica")
+}
+
 #[test]
 fn aof_restores_types_binary_values_and_absolute_expiry() {
     let path = path();
@@ -103,6 +116,43 @@ fn aof_restores_types_binary_values_and_absolute_expiry() {
         assert_eq!(client.call(&[b"GETBIT", b"bitmap", b"1"]), integer(1));
         assert_eq!(client.call(&[b"GET", b"gone"]), Reply::Bulk(None));
     }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn routine_rewrite_keeps_the_replica_link() {
+    let path = path();
+    let filename = path.to_str().unwrap();
+    let primary = Server::start_with(&["--appendonly", filename]);
+    let primary_port = primary.port.to_string();
+    let replica = Server::start_with(&["--replicaof", "127.0.0.1", &primary_port]);
+    let mut primary_client = Client::new(&primary);
+    let mut replica_client = Client::new(&replica);
+
+    assert_eq!(primary_client.call(&[b"SET", b"before", b"rewrite"]), ok());
+    wait_for_value(&mut replica_client, b"before", b"rewrite");
+    let link_id = replica_link_id(&mut primary_client);
+    assert_eq!(
+        primary_client.call(&[b"BGREWRITEAOF"]),
+        Reply::Simple(b"Background append only file rewriting started".to_vec())
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let info = persistence_info(&mut primary_client);
+        if info.contains("aof_rewrite_in_progress:0\r\n") {
+            info_has(&info, "aof_last_bgrewrite_status", "ok");
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "AOF rewrite did not finish"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    assert_eq!(primary_client.call(&[b"SET", b"after", b"rewrite"]), ok());
+    wait_for_value(&mut replica_client, b"after", b"rewrite");
+    assert_eq!(replica_link_id(&mut primary_client), link_id);
     std::fs::remove_file(path).unwrap();
 }
 

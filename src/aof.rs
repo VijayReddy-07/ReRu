@@ -27,6 +27,7 @@ pub struct State {
     pub last_synced_pos: AtomicU64,
     health: AtomicU8,
     failures: AtomicU64,
+    append_failures: AtomicU64,
     repairs: AtomicU64,
     last_error: Mutex<String>,
     #[cfg(debug_assertions)]
@@ -39,6 +40,7 @@ impl Default for State {
             last_synced_pos: AtomicU64::new(0),
             health: AtomicU8::new(HEALTHY),
             failures: AtomicU64::new(0),
+            append_failures: AtomicU64::new(0),
             repairs: AtomicU64::new(0),
             last_error: Mutex::new(String::new()),
             #[cfg(debug_assertions)]
@@ -75,8 +77,8 @@ impl State {
         self.last_error.lock().unwrap().clone()
     }
 
-    fn failure_count(&self) -> u64 {
-        self.failures.load(Ordering::Acquire)
+    fn append_failure_count(&self) -> u64 {
+        self.append_failures.load(Ordering::Acquire)
     }
 
     fn repair_count(&self) -> u64 {
@@ -210,10 +212,12 @@ impl Drop for Temporary {
 
 fn verify_rewrite_snapshot(
     state: &State,
-    snapshot_failures: u64,
+    snapshot_append_failures: u64,
     snapshot_repairs: u64,
 ) -> io::Result<()> {
-    if state.failure_count() != snapshot_failures || state.repair_count() != snapshot_repairs {
+    if state.append_failure_count() != snapshot_append_failures
+        || state.repair_count() != snapshot_repairs
+    {
         return Err(invalid(
             "AOF state changed while rewrite snapshot was being written",
         ));
@@ -295,7 +299,7 @@ fn rewrite_file(
     path: &Path,
     entries: HashMap<Vec<u8>, Entry>,
     offset: Option<u64>,
-    snapshot_failures: u64,
+    snapshot_append_failures: u64,
     snapshot_repairs: u64,
     store: &Store,
 ) -> io::Result<u64> {
@@ -335,20 +339,25 @@ fn rewrite_file(
     drop(file);
     result?;
     let _gate = store.command_gate.lock().unwrap();
-    // The snapshot predates later appends; a newer failure may be absent from
-    // both the snapshot and the successfully appended tail.
-    verify_rewrite_snapshot(&store.aof_state, snapshot_failures, snapshot_repairs)?;
-    let size = install_rewrite(path, &temporary.0, offset, &store.aof_state)?;
+    // A later append failure may leave bytes outside both the snapshot and the
+    // copied tail, while a failed repair alone leaves that snapshot valid.
+    verify_rewrite_snapshot(&store.aof_state, snapshot_append_failures, snapshot_repairs)?;
+    install_rewrite(path, &temporary.0, offset, &store.aof_state)?;
     let changed_keys = crate::take_changed_keys(store);
     if !store.read_only && !changed_keys.is_empty() {
-        store
-            .expiry
-            .update(&store.entries.lock().unwrap(), &changed_keys);
+        // Persist mutations that ran after the snapshot but have not reached
+        // their normal save point before releasing the gate.
+        let entries = store.entries.lock().unwrap();
+        store.expiry.update(&entries, &changed_keys);
+        if let Err(error) = append(path, &changed_keys, &entries, &store.aof_state) {
+            store.pending_keys.lock().unwrap().extend(changed_keys);
+            return Err(error);
+        }
     }
     if let Err(error) = crate::publish_replica_delta(store, &changed_keys) {
         eprintln!("AOF rewrite replica publish failed: {error}");
     }
-    Ok(size)
+    Ok(store.aof_state.last_synced_pos.load(Ordering::Acquire))
 }
 
 // Caller holds command_gate while taking the snapshot and its matching log offset.
@@ -377,7 +386,7 @@ pub fn bgrewrite(command: &[Vec<u8>], store: &Store) -> Vec<u8> {
             return protocol::error("Cannot read append only file");
         }
     };
-    let snapshot_failures = store.aof_state.failure_count();
+    let snapshot_append_failures = store.aof_state.append_failure_count();
     let snapshot_repairs = store.aof_state.repair_count();
     let entries = store.entries.lock().unwrap().snapshot();
     let worker_store = Arc::clone(store);
@@ -388,7 +397,7 @@ pub fn bgrewrite(command: &[Vec<u8>], store: &Store) -> Vec<u8> {
                 &path,
                 entries,
                 offset,
-                snapshot_failures,
+                snapshot_append_failures,
                 snapshot_repairs,
                 &worker_store,
             );
@@ -771,6 +780,7 @@ pub fn append(
 ) -> io::Result<()> {
     admit(path, state)?;
     if let Err(error) = append_inner(path, changed_keys, entries, state) {
+        state.append_failures.fetch_add(1, Ordering::Release);
         if state.health.load(Ordering::Acquire) != NEEDS_REWRITE {
             state.fail(REPAIRABLE, &error);
             if let Err(repair_error) = rollback(path, state) {
@@ -1133,16 +1143,51 @@ mod tests {
         let state = State::default();
         state.last_synced_pos.store(4, Ordering::Release);
         state.health.store(REPAIRABLE, Ordering::Release);
-        let snapshot_failures = state.failure_count();
+        let snapshot_append_failures = state.append_failure_count();
         let snapshot_repairs = state.repair_count();
 
         repair(&path, &state).unwrap();
 
         assert_eq!(fs::read(&path).unwrap(), b"safe");
         assert_eq!(state.repair_count(), snapshot_repairs + 1);
-        assert!(verify_rewrite_snapshot(&state, snapshot_failures, snapshot_repairs).is_err());
+        assert!(
+            verify_rewrite_snapshot(&state, snapshot_append_failures, snapshot_repairs).is_err()
+        );
         assert_eq!(fs::read(&path).unwrap(), b"safe");
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn failed_repair_does_not_invalidate_rewrite_snapshot() {
+        let (path, _) = paths();
+        let state = State::default();
+        state.health.store(REPAIRABLE, Ordering::Release);
+        let snapshot_append_failures = state.append_failure_count();
+        let snapshot_repairs = state.repair_count();
+
+        for _ in 0..3 {
+            assert!(repair(&path, &state).is_err());
+        }
+        assert_eq!(state.failures.load(Ordering::Acquire), 3);
+        assert!(
+            verify_rewrite_snapshot(&state, snapshot_append_failures, snapshot_repairs).is_ok()
+        );
+    }
+
+    #[test]
+    fn append_failure_invalidates_rewrite_snapshot() {
+        let (path, _) = paths();
+        fs::create_dir(&path).unwrap();
+        let state = State::default();
+        state.reset(fs::metadata(&path).unwrap().len());
+        let snapshot_append_failures = state.append_failure_count();
+        let snapshot_repairs = state.repair_count();
+
+        assert!(append(&path, &[], &HashMap::new(), &state).is_err());
+        assert!(
+            verify_rewrite_snapshot(&state, snapshot_append_failures, snapshot_repairs).is_err()
+        );
+        fs::remove_dir(path).unwrap();
     }
 
     #[test]
