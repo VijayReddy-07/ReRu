@@ -7,12 +7,24 @@ use std::ops::{Bound, Deref};
 use std::path::Path;
 use std::sync::Arc;
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct Dataset {
     entries: HashMap<Vec<u8>, Entry>,
     expired_keys: HashSet<Vec<u8>>,
+    track_expired_keys: bool,
     // A rollback snapshot shares the index until key membership changes.
     scan: Arc<ScanIndex>,
+}
+
+impl Default for Dataset {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::new(),
+            expired_keys: HashSet::new(),
+            track_expired_keys: true,
+            scan: Arc::default(),
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -108,7 +120,14 @@ impl Dataset {
     }
 
     pub fn mark_expired(&mut self, key: &[u8]) {
-        self.expired_keys.insert(key.to_vec());
+        if self.track_expired_keys {
+            self.expired_keys.insert(key.to_vec());
+        }
+    }
+
+    pub fn disable_expired_key_tracking(&mut self) {
+        self.track_expired_keys = false;
+        self.expired_keys.clear();
     }
 
     pub fn take_expired_keys(&mut self) -> HashSet<Vec<u8>> {
@@ -172,6 +191,7 @@ impl Dataset {
                 previous.push((key, old));
             }
         }
+
         if let Some(path) = snapshot_path {
             if let Err(error) =
                 persistence::encode(&self.entries).and_then(|bytes| persistence::save(path, &bytes))
@@ -195,5 +215,20 @@ impl Dataset {
             scan.sync(key, self.entries.contains_key(key));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabled_expiry_tracking_drops_existing_records_and_ignores_new_ones() {
+        let mut dataset = Dataset::default();
+        dataset.mark_expired(b"before");
+        dataset.disable_expired_key_tracking();
+        dataset.mark_expired(b"after");
+
+        assert!(dataset.take_expired_keys().is_empty());
     }
 }

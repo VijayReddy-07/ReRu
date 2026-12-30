@@ -2682,9 +2682,13 @@ fn main() -> io::Result<()> {
     } else {
         HashMap::new()
     };
+    let mut dataset: Dataset = entries.into();
+    if replica_of.is_some() {
+        dataset.disable_expired_key_tracking();
+    }
     let store: Store = Arc::new(SharedStore {
         bound_address: bound,
-        entries: Mutex::new(entries.into()),
+        entries: Mutex::new(dataset),
         changed: Condvar::new(),
         waiters: waiters::Queues::default(),
         command_gate: Mutex::new(()),
