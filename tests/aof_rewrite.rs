@@ -249,6 +249,46 @@ fn rewrite_errors_preserve_data_and_allow_retry() {
     std::fs::remove_file(path).unwrap();
 }
 
+#[test]
+fn rewrite_recovers_a_missing_aof_with_or_without_a_refused_write() {
+    for refused_write in [false, true] {
+        let path = path();
+        let filename = path.to_str().unwrap();
+        {
+            let server = Server::start_with(&["--appendonly", filename]);
+            let mut c = Client::new(&server);
+            assert_eq!(c.call(&[b"SET", b"old", b"value", b"PX", b"60000"]), ok());
+            std::fs::remove_file(&path).unwrap();
+
+            if refused_write {
+                let error = std::fs::metadata(&path).unwrap_err();
+                assert_eq!(
+                    c.call(&[b"SET", b"refused", b"write"]),
+                    Reply::Error(
+                        format!("MISCONF Errors persisting the dataset: {error}").into_bytes()
+                    )
+                );
+            }
+
+            start(&mut c);
+            wait(&mut c, 1);
+            assert_eq!(c.call(&[b"SET", b"new", b"write"]), ok());
+        }
+        {
+            let server = Server::start_with(&["--appendonly", filename]);
+            let mut c = Client::new(&server);
+            assert_eq!(c.call(&[b"GET", b"old"]), bulk(b"value"));
+            assert!(matches!(
+                c.call(&[b"PTTL", b"old"]),
+                Reply::Integer(ttl) if ttl > 0 && ttl <= 60_000
+            ));
+            assert_eq!(c.call(&[b"GET", b"new"]), bulk(b"write"));
+            assert_eq!(c.call(&[b"GET", b"refused"]), Reply::Bulk(None));
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
 struct RemoveOnDrop(std::path::PathBuf);
 
 impl Drop for RemoveOnDrop {

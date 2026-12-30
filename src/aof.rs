@@ -209,19 +209,37 @@ impl Drop for Temporary {
 
 // Caller holds command_gate so no append can race with copying the tail or
 // replacing the file. Close all handles before rename for Windows compatibility.
-fn install_rewrite(path: &Path, temporary: &Path, offset: u64) -> io::Result<u64> {
-    let mut original = File::open(path)?;
-    if original.metadata()?.len() < offset {
-        return Err(invalid("AOF shrank during rewrite"));
-    }
-    original.seek(SeekFrom::Start(offset))?;
+fn install_rewrite(path: &Path, temporary: &Path, offset: Option<u64>) -> io::Result<u64> {
     let mut output = OpenOptions::new().append(true).open(temporary)?;
-    io::copy(&mut original, &mut output)?;
+    if let Some(offset) = offset {
+        let mut original = File::open(path)?;
+        if original.metadata()?.len() < offset {
+            return Err(invalid("AOF shrank during rewrite"));
+        }
+        original.seek(SeekFrom::Start(offset))?;
+        io::copy(&mut original, &mut output)?;
+        match fs::symlink_metadata(path) {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(invalid("AOF disappeared during rewrite"));
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        match fs::symlink_metadata(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+            Ok(_) => return Err(invalid("AOF reappeared during rewrite")),
+        }
+    }
     output.sync_all()?;
     let size = output.metadata()?.len();
-    drop(original);
     drop(output);
-    fs::rename(temporary, path)?;
+    if offset.is_some() {
+        fs::rename(temporary, path)?;
+    } else {
+        fs::hard_link(temporary, path)?;
+    }
     // Sync the directory entry after rename on Unix. Windows directory fsync is
     // unavailable through std; power-loss durability there is filesystem-dependent.
     #[cfg(unix)]
@@ -237,7 +255,7 @@ fn install_rewrite(path: &Path, temporary: &Path, offset: u64) -> io::Result<u64
 fn rewrite_file(
     path: &Path,
     entries: HashMap<Vec<u8>, Entry>,
-    offset: u64,
+    offset: Option<u64>,
     snapshot_failures: u64,
     store: &Store,
 ) -> io::Result<u64> {
@@ -303,7 +321,14 @@ pub fn bgrewrite(command: &[Vec<u8>], store: &Store) -> Vec<u8> {
         return protocol::error("Background append only file rewriting already in progress");
     }
     let offset = match fs::metadata(&path) {
-        Ok(metadata) => metadata.len(),
+        Ok(metadata) => Some(metadata.len()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            store
+                .aof_state
+                .health
+                .store(NEEDS_REWRITE, Ordering::Release);
+            None
+        }
         Err(_) => {
             store.aof_rewrite.last_ok.store(false, Ordering::Relaxed);
             store.aof_rewrite.running.store(false, Ordering::Release);
@@ -997,7 +1022,7 @@ mod tests {
         fs::write(&temp, b"compacted-base").unwrap();
         let expected = b"compacted-basenew-writes\0\xff";
         assert_eq!(
-            install_rewrite(&path, &temp, 11).unwrap(),
+            install_rewrite(&path, &temp, Some(11)).unwrap(),
             expected.len() as u64
         );
         assert_eq!(fs::read(&path).unwrap(), expected);
@@ -1011,8 +1036,21 @@ mod tests {
         fs::write(&path, b"keep-original").unwrap();
         fs::write(&temp, b"replacement").unwrap();
         let guard = Temporary(temp.clone());
-        assert!(install_rewrite(&path, &temp, 100).is_err());
+        assert!(install_rewrite(&path, &temp, Some(100)).is_err());
         assert_eq!(fs::read(&path).unwrap(), b"keep-original");
+        drop(guard);
+        assert!(!temp.exists());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn missing_source_install_does_not_replace_a_reappeared_aof() {
+        let (path, temp) = paths();
+        fs::write(&path, b"reappeared-aof").unwrap();
+        fs::write(&temp, b"replacement").unwrap();
+        let guard = Temporary(temp.clone());
+        assert!(install_rewrite(&path, &temp, None).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"reappeared-aof");
         drop(guard);
         assert!(!temp.exists());
         fs::remove_file(path).unwrap();

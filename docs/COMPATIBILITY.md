@@ -631,12 +631,17 @@ Behavior references: [XREADGROUP](https://redis.io/docs/latest/commands/xreadgro
 ### AOF compaction
 
 `BGREWRITEAOF` requires AOF mode and starts a Rust worker thread. ReRu clones the
-dataset and records the current AOF offset under the command gate. The worker
-writes a compact RESP transaction to a unique adjacent temporary file. Client
-writes continue appending to the original file. At installation, the worker
-locks the command gate, copies the exact appended tail, syncs the temporary file,
-closes handles, and renames it over the original. Errors before replacement leave
-the original AOF intact; ordinary errors clean up the temporary file. Process
+dataset and records the current AOF offset under the command gate. If the AOF is
+missing with `NotFound` at that point, ReRu marks it `needs_rewrite` and writes
+the snapshot without copying a tail; other metadata errors abort the command.
+The worker writes a compact RESP transaction to a unique adjacent temporary
+file. Client writes continue appending to the original file. At installation,
+the worker locks the command gate and copies the exact appended tail when the
+source existed at the start. A source that disappears before installation
+aborts the rewrite. If the source was initially missing, installation refuses
+to overwrite a file that has reappeared. The worker syncs the temporary file,
+closes handles, and installs it. Errors before replacement leave the original
+AOF intact; ordinary errors clean up the temporary file. Process
 termination may leave an unused temporary file, which startup ignores. Unix also
 syncs the containing directory; a directory-sync error after rename reports an
 error even though replacement has occurred. Windows power-loss durability needs
