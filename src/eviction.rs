@@ -145,8 +145,14 @@ pub fn info(command: &[Vec<u8>], store: &Store) -> Vec<u8> {
             .iter()
             .any(|section| section.eq_ignore_ascii_case(name))
     };
+    // Redis leaves commandstats out of the default report.
+    let wants_command_stats = sections.iter().any(|section| {
+        [b"commandstats".as_slice(), b"all", b"everything"]
+            .iter()
+            .any(|name| section.eq_ignore_ascii_case(name))
+    });
     let mut report = String::new();
-    // Redis emits clients, memory, persistence, stats, then keyspace.
+    // Redis emits clients, memory, persistence, stats, commandstats, then keyspace.
     if wanted(b"clients") {
         report.push_str(&store.clients.info(store.client_registry.blocked_count()));
     }
@@ -180,6 +186,9 @@ pub fn info(command: &[Vec<u8>], store: &Store) -> Vec<u8> {
             store.expiry.active_expired_keys()
         ));
         report.push_str(&store.clients.stats());
+    }
+    if wants_command_stats {
+        report.push_str(&store.command_stats.info());
     }
     if wanted(b"keyspace") {
         let now = Instant::now();
@@ -250,6 +259,7 @@ pub fn execute_config(command: &[Vec<u8>], store: &Store) -> Vec<u8> {
         store.eviction.evicted_keys.store(0, Ordering::Relaxed);
         store.expiry.reset_stats();
         store.clients.reset_stats();
+        store.command_stats.reset();
         return b"+OK\r\n".to_vec();
     }
     let settings = store.eviction.settings();
@@ -287,6 +297,8 @@ pub fn execute_config(command: &[Vec<u8>], store: &Store) -> Vec<u8> {
                 b"slowlog-log-slower-than".as_slice(),
                 store.slowlog.threshold_us().to_string(),
             ),
+            (b"port".as_slice(), store.bound_address.port().to_string()),
+            (b"bind".as_slice(), store.bound_address.ip().to_string()),
         ] {
             if command[2..]
                 .iter()
@@ -525,6 +537,7 @@ impl Eviction {
             || name.eq_ignore_ascii_case(b"ZRANGESTORE")
             || name.eq_ignore_ascii_case(b"GEOSEARCHSTORE")
             || name.eq_ignore_ascii_case(b"LMOVE")
+            || name.eq_ignore_ascii_case(b"LMOVEM")
             || name.eq_ignore_ascii_case(b"RPOPLPUSH")
             || name.eq_ignore_ascii_case(b"BLMOVE")
             || name.eq_ignore_ascii_case(b"BRPOPLPUSH")

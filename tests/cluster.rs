@@ -5,8 +5,9 @@ mod common;
 
 use client::{array, integer, ok, queued, Client, Reply};
 use std::fs;
-use std::net::TcpListener;
+use std::net::TcpStream;
 use std::process::Command;
+use std::sync::atomic::{AtomicU16, Ordering};
 
 const FIRST_ID: &str = "1111111111111111111111111111111111111111";
 
@@ -117,12 +118,25 @@ fn legacy_geo_store_routes_source_and_destination_keys() {
 
 const SECOND_ID: &str = "2222222222222222222222222222222222222222";
 
+/// Cluster nodes must know both ports before they start, so they cannot use
+/// `--port 0`. Take ports below the range that the system hands out for it.
+///
+/// Check a port by connecting, not by binding it. On macOS, a server that another
+/// test starts at that moment can inherit the bound socket and keep the port.
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    const FIRST: u16 = 20_000;
+    const COUNT: u16 = 10_000;
+    // Keep test processes that run at the same time well apart.
+    let start = (std::process::id() % 100) as u16 * 100;
+    loop {
+        let offset = NEXT.fetch_add(1, Ordering::Relaxed);
+        assert!(offset < COUNT, "no free port for a cluster node");
+        let port = FIRST + (start + offset) % COUNT;
+        if TcpStream::connect(("127.0.0.1", port)).is_err() {
+            return port;
+        }
+    }
 }
 
 fn pair() -> (common::Server, common::Server) {
@@ -643,6 +657,14 @@ fn static_nodes_route_keys_and_reject_cross_slot_writes() {
         Reply::Error(format!("MOVED 5061 {left_endpoint}").into_bytes())
     );
     assert_eq!(
+        left.call(&[b"LMOVEM", b"bar", b"foo", b"LEFT", b"LEFT"]),
+        Reply::Error(b"CROSSSLOT Keys in request don't hash to the same slot".to_vec())
+    );
+    assert_eq!(
+        left.call(&[b"LMOVEM", b"{bar}:from", b"{bar}:to", b"LEFT", b"LEFT"]),
+        Reply::Array(None)
+    );
+    assert_eq!(
         left.call(&[b"LCS", b"bar", b"foo"]),
         Reply::Error(b"CROSSSLOT Keys in request don't hash to the same slot".to_vec())
     );
@@ -827,4 +849,30 @@ fn persisted_keys_outside_the_local_slots_are_rejected() {
     assert!(String::from_utf8_lossy(&output.stderr)
         .contains("persisted dataset contains a key outside local cluster slots"));
     fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn commandstats_counts_redirects_as_rejected_calls() {
+    let (a, _b) = configured_pair(&[], &[]);
+    let mut client = Client::new(&a);
+    for (command, prefix) in [
+        (&[b"GET".as_slice(), b"foo"][..], b"MOVED ".as_slice()),
+        (&[b"MGET", b"foo", b"bar"], b"CROSSSLOT "),
+    ] {
+        let reply = client.call(command);
+        assert!(
+            matches!(&reply, Reply::Error(message) if message.starts_with(prefix)),
+            "{reply:?}"
+        );
+    }
+    let Reply::Bulk(Some(report)) = client.call(&[b"INFO", b"commandstats"]) else {
+        panic!("expected an INFO report")
+    };
+    let report = String::from_utf8(report).unwrap();
+    for name in ["get", "mget"] {
+        let row = format!(
+            "cmdstat_{name}:calls=0,usec=0,usec_per_call=0.00,rejected_calls=1,failed_calls=0\r\n"
+        );
+        assert!(report.contains(&row), "{report}");
+    }
 }
