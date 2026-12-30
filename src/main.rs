@@ -481,13 +481,35 @@ fn aof_write_gate(command: &[Vec<u8>], store: &Store) -> Option<Vec<u8>> {
         .map(misconf)
 }
 
-fn save_and_publish(store: &Store) -> io::Result<()> {
+pub(crate) fn take_changed_keys(store: &Store) -> Vec<Vec<u8>> {
     let expired_keys = store.entries.lock().unwrap().take_expired_keys();
-    let changed_keys: Vec<_> = {
-        let mut pending = store.pending_keys.lock().unwrap();
-        pending.extend(expired_keys);
-        pending.drain().collect()
-    };
+    let mut pending = store.pending_keys.lock().unwrap();
+    pending.extend(expired_keys);
+    pending.drain().collect()
+}
+
+pub(crate) fn publish_replica_delta(store: &Store, changed_keys: &[Vec<u8>]) -> io::Result<()> {
+    let mut replicas = store.replicas.lock().unwrap();
+    if replicas.is_empty() {
+        return Ok(());
+    }
+    let bytes = persistence::encode_changes(&store.entries.lock().unwrap(), changed_keys)
+        .and_then(|bytes| replication::encode(&bytes, Some(changed_keys)));
+    match bytes {
+        Ok(bytes) => {
+            let update: Arc<[u8]> = bytes.into();
+            replicas.retain(|sender| sender.try_send(Arc::clone(&update)).is_ok());
+            Ok(())
+        }
+        Err(error) => {
+            replicas.clear();
+            Err(error)
+        }
+    }
+}
+
+fn save_and_publish(store: &Store) -> io::Result<()> {
+    let changed_keys = take_changed_keys(store);
     if changed_keys.is_empty() {
         return Ok(());
     }
@@ -515,22 +537,7 @@ fn save_and_publish(store: &Store) -> io::Result<()> {
             let bytes = persistence::encode(&store.entries.lock().unwrap())?;
             persistence::save(path, &bytes)?;
         }
-        let mut replicas = store.replicas.lock().unwrap();
-        if !replicas.is_empty() {
-            let bytes = persistence::encode_changes(&store.entries.lock().unwrap(), &changed_keys)
-                .and_then(|bytes| replication::encode(&bytes, Some(&changed_keys)));
-            match bytes {
-                Ok(bytes) => {
-                    let update: Arc<[u8]> = bytes.into();
-                    replicas.retain(|sender| sender.try_send(Arc::clone(&update)).is_ok());
-                }
-                Err(error) => {
-                    replicas.clear();
-                    return Err(error);
-                }
-            }
-        }
-        Ok(())
+        publish_replica_delta(store, &changed_keys)
     })();
     if result.is_err() {
         store.pending_keys.lock().unwrap().extend(changed_keys);

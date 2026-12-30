@@ -134,10 +134,6 @@ impl Dataset {
         std::mem::take(&mut self.expired_keys)
     }
 
-    pub fn clear_expired_keys(&mut self) {
-        self.expired_keys.clear();
-    }
-
     pub fn clear(&mut self) {
         self.entries.clear();
         self.expired_keys.clear();

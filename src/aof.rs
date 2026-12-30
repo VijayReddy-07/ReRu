@@ -344,8 +344,15 @@ fn rewrite_file(
     // both the snapshot and the successfully appended tail.
     verify_rewrite_snapshot(&store.aof_state, snapshot_failures, snapshot_repairs)?;
     let size = install_rewrite(path, &temporary.0, offset, &store.aof_state)?;
-    store.pending_keys.lock().unwrap().clear();
-    store.entries.lock().unwrap().clear_expired_keys();
+    let changed_keys = crate::take_changed_keys(store);
+    if !store.read_only && !changed_keys.is_empty() {
+        store
+            .expiry
+            .update(&store.entries.lock().unwrap(), &changed_keys);
+    }
+    if let Err(error) = crate::publish_replica_delta(store, &changed_keys) {
+        eprintln!("AOF rewrite replica publish failed: {error}");
+    }
     Ok(size)
 }
 

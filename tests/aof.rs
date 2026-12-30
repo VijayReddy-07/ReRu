@@ -35,6 +35,34 @@ fn info_has(info: &str, field: &str, value: impl std::fmt::Display) {
     );
 }
 
+fn wait_for_value(client: &mut Client, key: &[u8], value: &[u8]) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if client.call(&[b"GET", key]) == bulk(value) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "replica did not receive {key:?}={value:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+fn wait_for_missing(client: &mut Client, key: &[u8]) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if client.call(&[b"GET", key]) == Reply::Bulk(None) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "replica did not delete {key:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn aof_restores_types_binary_values_and_absolute_expiry() {
     let path = path();
@@ -75,6 +103,96 @@ fn aof_restores_types_binary_values_and_absolute_expiry() {
         assert_eq!(client.call(&[b"GETBIT", b"bitmap", b"1"]), integer(1));
         assert_eq!(client.call(&[b"GET", b"gone"]), Reply::Bulk(None));
     }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn rewrite_publishes_changes_from_failed_aof_appends_to_replicas() {
+    let path = path();
+    let filename = path.to_str().unwrap();
+    let primary = Server::start_with_env(
+        &["--appendonly", filename],
+        &[("RERU_AOF_FAULTS", "short_write=2,truncate=1")],
+    );
+    let primary_port = primary.port.to_string();
+    let replica = Server::start_with(&["--replicaof", "127.0.0.1", &primary_port]);
+    let mut primary_client = Client::new(&primary);
+    let mut replica_client = Client::new(&replica);
+
+    assert_eq!(primary_client.call(&[b"SET", b"a", b"1"]), ok());
+    wait_for_value(&mut replica_client, b"a", b"1");
+    assert_eq!(
+        primary_client.call(&[b"SET", b"b", b"2"]),
+        misconf("injected AOF short write")
+    );
+
+    assert_eq!(
+        primary_client.call(&[b"BGREWRITEAOF"]),
+        Reply::Simple(b"Background append only file rewriting started".to_vec())
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let info = persistence_info(&mut primary_client);
+        if info.contains("aof_rewrite_in_progress:0\r\n") {
+            info_has(&info, "aof_last_bgrewrite_status", "ok");
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "AOF rewrite did not finish"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    wait_for_value(&mut replica_client, b"b", b"2");
+    assert_eq!(primary_client.call(&[b"SET", b"c", b"3"]), ok());
+    wait_for_value(&mut replica_client, b"c", b"3");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn rewrite_publishes_expired_keys_to_replicas() {
+    let path = path();
+    let filename = path.to_str().unwrap();
+    let primary = Server::start_with_env(
+        &["--appendonly", filename],
+        &[("RERU_AOF_FAULTS", "short_write=2,truncate=1")],
+    );
+    let primary_port = primary.port.to_string();
+    let replica = Server::start_with(&["--replicaof", "127.0.0.1", &primary_port]);
+    let mut primary_client = Client::new(&primary);
+    let mut replica_client = Client::new(&replica);
+
+    assert_eq!(primary_client.call(&[b"SET", b"expired", b"value"]), ok());
+    wait_for_value(&mut replica_client, b"expired", b"value");
+    assert_eq!(
+        primary_client.call(&[b"PEXPIREAT", b"expired", b"1"]),
+        misconf("injected AOF short write")
+    );
+    assert_eq!(
+        primary_client.call(&[b"GET", b"expired"]),
+        Reply::Bulk(None)
+    );
+
+    assert_eq!(
+        primary_client.call(&[b"BGREWRITEAOF"]),
+        Reply::Simple(b"Background append only file rewriting started".to_vec())
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let info = persistence_info(&mut primary_client);
+        if info.contains("aof_rewrite_in_progress:0\r\n") {
+            info_has(&info, "aof_last_bgrewrite_status", "ok");
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "AOF rewrite did not finish"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    wait_for_missing(&mut replica_client, b"expired");
     std::fs::remove_file(path).unwrap();
 }
 
