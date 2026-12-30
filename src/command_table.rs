@@ -54,7 +54,9 @@ const COMMANDS: &[&str] = &[
     "client|setinfo",
     "client|setname",
     "client|unblock",
+    "cluster|info",
     "cluster|keyslot",
+    "cluster|nodes",
     "cluster|setslot",
     "cluster|shards",
     "cluster|slots",
@@ -294,7 +296,7 @@ fn metadata(name: &str) -> Metadata {
         | "unsubscribe" | "punsubscribe" => -1,
         "bgrewriteaof" | "lastsave" | "dbsize" | "randomkey" | "multi" | "exec" | "discard"
         | "unwatch" | "save" | "time" | "reset" => 1,
-        "cluster|shards" | "cluster|slots" => 2,
+        "cluster|info" | "cluster|nodes" | "cluster|shards" | "cluster|slots" => 2,
         "cluster|keyslot" => 3,
         "cluster|setslot" => -4,
         "asking" => 1,
@@ -382,19 +384,20 @@ fn metadata(name: &str) -> Metadata {
 
     let (first_key, last_key, key_step) = match name {
         "command" | "command|count" | "command|info" | "acl" | "acl|whoami" | "auth" | "asking"
-        | "cluster|setslot" | "cluster" | "cluster|keyslot" | "cluster|shards"
-        | "cluster|slots" | "bgrewriteaof" | "bgsave" | "client" | "client|help"
-        | "client|getname" | "client|id" | "client|info" | "client|kill" | "client|list"
-        | "client|reply" | "client|setinfo" | "client|setname" | "client|unblock" | "config"
-        | "config|get" | "config|resetstat" | "config|set" | "discard" | "dbsize" | "echo"
-        | "exec" | "flushall" | "flushdb" | "hello" | "info" | "keys" | "lastsave" | "multi"
-        | "object" | "ping" | "pubsub" | "punsubscribe" | "psubscribe" | "publish" | "quit"
-        | "randomkey" | "reset" | "save" | "scan" | "select" | "subscribe" | "time" | "unwatch"
-        | "unsubscribe" | "xread" | "xreadgroup" | "latency" | "latency|history"
-        | "latency|latest" | "latency|reset" | "slowlog" | "slowlog|get" | "slowlog|len"
-        | "slowlog|reset" | "xgroup" | "xinfo" | "lmpop" | "blmpop" | "zmpop" | "bzmpop"
-        | "sintercard" | "sunioncard" | "sdiffcard" | "zintercard" | "zdiff" | "zinter"
-        | "zunion" | "memory" | "xgroup|help" | "xinfo|help" => (0, 0, 0),
+        | "cluster|info" | "cluster|nodes" | "cluster|setslot" | "cluster" | "cluster|keyslot"
+        | "cluster|shards" | "cluster|slots" | "bgrewriteaof" | "bgsave" | "client"
+        | "client|help" | "client|getname" | "client|id" | "client|info" | "client|kill"
+        | "client|list" | "client|reply" | "client|setinfo" | "client|setname"
+        | "client|unblock" | "config" | "config|get" | "config|resetstat" | "config|set"
+        | "discard" | "dbsize" | "echo" | "exec" | "flushall" | "flushdb" | "hello" | "info"
+        | "keys" | "lastsave" | "multi" | "object" | "ping" | "pubsub" | "punsubscribe"
+        | "psubscribe" | "publish" | "quit" | "randomkey" | "reset" | "save" | "scan"
+        | "select" | "subscribe" | "time" | "unwatch" | "unsubscribe" | "xread" | "xreadgroup"
+        | "latency" | "latency|history" | "latency|latest" | "latency|reset" | "slowlog"
+        | "slowlog|get" | "slowlog|len" | "slowlog|reset" | "xgroup" | "xinfo" | "lmpop"
+        | "blmpop" | "zmpop" | "bzmpop" | "sintercard" | "sunioncard" | "sdiffcard"
+        | "zintercard" | "zdiff" | "zinter" | "zunion" | "memory" | "xgroup|help"
+        | "xinfo|help" => (0, 0, 0),
         "copy" | "rename" | "renamenx" | "smove" | "lmove" | "lmovem" | "blmove" | "rpoplpush"
         | "brpoplpush" | "zrangestore" | "lcs" => (1, 2, 1),
         "geosearchstore" => (1, 2, 1),
