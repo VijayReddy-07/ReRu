@@ -17,6 +17,10 @@ fn bulk(value: &[u8]) -> Reply {
     Reply::Bulk(Some(value.to_vec()))
 }
 
+fn misconf(reason: impl std::fmt::Display) -> Reply {
+    Reply::Error(format!("MISCONF Errors persisting the dataset: {reason}").into_bytes())
+}
+
 fn persistence_info(client: &mut Client) -> String {
     match client.call(&[b"INFO", b"PERSISTENCE"]) {
         Reply::Bulk(Some(value)) => String::from_utf8(value).unwrap(),
@@ -199,16 +203,21 @@ fn aof_write_failure_returns_misconf_and_keeps_the_connection() {
     let mut client = Client::new(&server);
     assert_eq!(client.call(&[b"SET", b"before", b"1"]), ok());
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let write_error = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap_err();
 
-    assert!(matches!(
+    assert_eq!(
         client.call(&[b"SET", b"after", b"2"]),
-        Reply::Error(message) if message.starts_with(b"MISCONF")
-    ));
+        misconf(&write_error)
+    );
     assert_eq!(client.call(&[b"GET", b"after"]), bulk(b"2"));
-    assert!(matches!(
+    assert_eq!(
         client.call(&[b"SET", b"again", b"3"]),
-        Reply::Error(message) if message.starts_with(b"MISCONF")
-    ));
+        misconf(&write_error)
+    );
 
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
 }
@@ -302,10 +311,10 @@ fn short_write_keeps_memory_and_restart_discards_the_partial_transaction() {
         assert_eq!(client.call(&[b"SET", b"a", b"1", b"PX", b"60000"]), ok());
         safe_length = std::fs::metadata(&path).unwrap().len();
 
-        assert!(matches!(
+        assert_eq!(
             client.call(&[b"SET", b"b", b"2"]),
-            Reply::Error(message) if message.starts_with(b"MISCONF")
-        ));
+            misconf("injected AOF short write")
+        );
         assert_eq!(client.call(&[b"PING"]), Reply::Simple(b"PONG".to_vec()));
         assert_eq!(client.call(&[b"GET", b"b"]), bulk(b"2"));
         assert!(std::fs::metadata(&path).unwrap().len() > safe_length);
@@ -340,10 +349,10 @@ fn failed_sync_repairs_on_the_next_write_and_requeues_the_failed_key() {
         let mut client = Client::new(&server);
         assert_eq!(client.call(&[b"SET", b"a", b"1"]), ok());
         let safe_length = std::fs::metadata(&path).unwrap().len();
-        assert!(matches!(
+        assert_eq!(
             client.call(&[b"SET", b"b", b"2"]),
-            Reply::Error(message) if message.starts_with(b"MISCONF")
-        ));
+            misconf("injected AOF sync failure")
+        );
         assert_eq!(std::fs::metadata(&path).unwrap().len(), safe_length);
         assert_eq!(client.call(&[b"SET", b"c", b"3"]), ok());
         let info = persistence_info(&mut client);
@@ -381,10 +390,10 @@ fn expiry_while_aof_failed_does_not_append_after_unverified_tail() {
             ok()
         );
         safe_length = std::fs::metadata(&path).unwrap().len();
-        assert!(matches!(
+        assert_eq!(
             client.call(&[b"SET", b"failed", b"visible"]),
-            Reply::Error(message) if message.starts_with(b"MISCONF")
-        ));
+            misconf("injected AOF sync failure")
+        );
         unverified_length = std::fs::metadata(&path).unwrap().len();
         assert!(unverified_length > safe_length);
 
@@ -452,10 +461,10 @@ fn failed_exec_with_expire_commands_is_all_or_nothing_after_restart() {
             client.call(&[b"SET", b"j", b"w"]),
             Reply::Simple(b"QUEUED".to_vec())
         );
-        assert!(matches!(
+        assert_eq!(
             client.call(&[b"EXEC"]),
-            Reply::Error(message) if message.starts_with(b"MISCONF")
-        ));
+            misconf("injected AOF sync failure")
+        );
         assert_eq!(client.call(&[b"GET", b"k"]), bulk(b"v"));
         assert_eq!(client.call(&[b"GET", b"j"]), bulk(b"w"));
         assert!(std::fs::metadata(&path).unwrap().len() > safe_length);
@@ -485,10 +494,10 @@ fn reads_stay_available_while_failed() {
         );
         let mut client = Client::new(&server);
         assert_eq!(client.call(&[b"SET", b"old", b"original"]), ok());
-        assert!(matches!(
+        assert_eq!(
             client.call(&[b"SET", b"failed", b"visible"]),
-            Reply::Error(message) if message.starts_with(b"MISCONF")
-        ));
+            misconf("injected AOF short write")
+        );
 
         assert_eq!(client.call(&[b"GET", b"old"]), bulk(b"original"));
         assert_eq!(client.call(&[b"EXISTS", b"old"]), integer(1));
@@ -508,10 +517,10 @@ fn reads_stay_available_while_failed() {
             &[b"EXPIRE".as_slice(), b"old", b"60"][..],
             &[b"DEL".as_slice(), b"old"][..],
         ] {
-            assert!(matches!(
+            assert_eq!(
                 client.call(command),
-                Reply::Error(message) if message.starts_with(b"MISCONF")
-            ));
+                misconf("injected AOF truncate failure")
+            );
         }
 
         assert_eq!(client.call(&[b"GET", b"old"]), bulk(b"original"));
@@ -541,10 +550,10 @@ fn recovery_resumes_writes_after_successful_repair() {
             client.call(&[b"SET", b"acknowledged", b"prefix", b"PX", b"60000"]),
             ok()
         );
-        assert!(matches!(
+        assert_eq!(
             client.call(&[b"SET", b"unacknowledged", b"visible"]),
-            Reply::Error(message) if message.starts_with(b"MISCONF")
-        ));
+            misconf("injected AOF sync failure")
+        );
         let info = persistence_info(&mut client);
         info_has(&info, "aof_write_state", "repairable");
         info_has(&info, "aof_write_failures", 1);
@@ -584,10 +593,14 @@ fn repeated_failures_do_not_grow_the_file() {
         let mut unverified_length = None;
         for index in 0..8 {
             let key = format!("failed-{index}");
-            assert!(matches!(
+            assert_eq!(
                 client.call(&[b"SET", key.as_bytes(), b"value"]),
-                Reply::Error(message) if message.starts_with(b"MISCONF")
-            ));
+                misconf(if index == 0 {
+                    "injected AOF short write"
+                } else {
+                    "injected AOF truncate failure"
+                })
+            );
             let length = std::fs::metadata(&path).unwrap().len();
             assert!(length > safe_length);
             if let Some(first_length) = unverified_length {
@@ -618,10 +631,10 @@ fn unverified_batch_is_rejected_on_restart_when_sync_and_rollback_both_fail() {
             client.call(&[b"SET", b"b", b"2"]),
             Reply::Simple(b"QUEUED".to_vec())
         );
-        assert!(matches!(
+        assert_eq!(
             client.call(&[b"EXEC"]),
-            Reply::Error(message) if message.starts_with(b"MISCONF")
-        ));
+            misconf("injected AOF sync failure")
+        );
         assert_eq!(client.call(&[b"GET", b"b"]), bulk(b"2"));
         assert!(std::fs::metadata(&path).unwrap().len() > safe_length);
         let info = persistence_info(&mut client);
@@ -664,10 +677,10 @@ fn unverified_batch_is_rejected_on_restart_when_exec_sync_and_rollback_both_fail
         ] {
             assert_eq!(client.call(command), Reply::Simple(b"QUEUED".to_vec()));
         }
-        assert!(matches!(
+        assert_eq!(
             client.call(&[b"EXEC"]),
-            Reply::Error(message) if message.starts_with(b"MISCONF")
-        ));
+            misconf("injected AOF commit sync failure")
+        );
         // The truncation failed, so the rejected batch is still on disk.
         assert!(std::fs::metadata(&path).unwrap().len() > safe_length);
         let info = persistence_info(&mut client);
@@ -698,19 +711,19 @@ fn failed_truncation_blocks_mutations_until_repair_succeeds() {
         );
         let mut client = Client::new(&server);
         assert_eq!(client.call(&[b"SET", b"a", b"1"]), ok());
-        assert!(matches!(
+        assert_eq!(
             client.call(&[b"SET", b"b", b"2"]),
-            Reply::Error(message) if message.starts_with(b"MISCONF")
-        ));
+            misconf("injected AOF short write")
+        );
         for command in [
             &[b"SET".as_slice(), b"c", b"3"][..],
             &[b"DEL".as_slice(), b"a"][..],
             &[b"INCR".as_slice(), b"counter"][..],
         ] {
-            assert!(matches!(
+            assert_eq!(
                 client.call(command),
-                Reply::Error(message) if message.starts_with(b"MISCONF")
-            ));
+                misconf("injected AOF truncate failure")
+            );
         }
         assert_eq!(client.call(&[b"PING"]), Reply::Simple(b"PONG".to_vec()));
         assert_eq!(client.call(&[b"GET", b"c"]), Reply::Bulk(None));
@@ -742,25 +755,25 @@ fn failed_aof_gates_exec_and_blocking_pop_before_mutation() {
     );
     let mut client = Client::new(&server);
     assert_eq!(client.call(&[b"RPUSH", b"list", b"item"]), integer(1));
-    assert!(matches!(
+    assert_eq!(
         client.call(&[b"SET", b"failed", b"value"]),
-        Reply::Error(message) if message.starts_with(b"MISCONF")
-    ));
+        misconf("injected AOF short write")
+    );
 
     assert_eq!(client.call(&[b"MULTI"]), ok());
     assert_eq!(
         client.call(&[b"SET", b"queued", b"value"]),
         Reply::Simple(b"QUEUED".to_vec())
     );
-    assert!(matches!(
+    assert_eq!(
         client.call(&[b"EXEC"]),
-        Reply::Error(message) if message.starts_with(b"MISCONF")
-    ));
+        misconf("injected AOF truncate failure")
+    );
     assert_eq!(client.call(&[b"GET", b"queued"]), Reply::Bulk(None));
-    assert!(matches!(
+    assert_eq!(
         client.call(&[b"BLPOP", b"list", b"0"]),
-        Reply::Error(message) if message.starts_with(b"MISCONF")
-    ));
+        misconf("injected AOF truncate failure")
+    );
     assert_eq!(client.call(&[b"LLEN", b"list"]), integer(1));
     drop(server);
     std::fs::remove_file(path).unwrap();
@@ -785,12 +798,12 @@ fn failed_aof_gates_blocking_stream_group_before_delivery() {
             ok()
         );
         assert_eq!(client.call(&[b"SET", b"safe", b"prefix"]), ok());
-        assert!(matches!(
+        assert_eq!(
             client.call(&[b"SET", b"failed", b"value"]),
-            Reply::Error(message) if message.starts_with(b"MISCONF")
-        ));
+            misconf("injected AOF short write")
+        );
 
-        assert!(matches!(
+        assert_eq!(
             client.call(&[
                 b"XREADGROUP",
                 b"GROUP",
@@ -802,8 +815,8 @@ fn failed_aof_gates_blocking_stream_group_before_delivery() {
                 b"stream",
                 b">",
             ]),
-            Reply::Error(message) if message.starts_with(b"MISCONF")
-        ));
+            misconf("injected AOF truncate failure")
+        );
         let Reply::Array(Some(pending)) = client.call(&[b"XPENDING", b"stream", b"group"]) else {
             panic!("expected XPENDING summary")
         };
@@ -826,14 +839,14 @@ fn shortened_aof_requires_rewrite_before_writes_resume() {
             .unwrap()
             .set_len(5)
             .unwrap();
-        assert!(matches!(
+        assert_eq!(
             client.call(&[b"SET", b"blocked", b"1"]),
-            Reply::Error(message) if message.starts_with(b"MISCONF")
-        ));
-        assert!(matches!(
+            misconf("AOF is shorter than the last synced position")
+        );
+        assert_eq!(
             client.call(&[b"SET", b"blocked-again", b"2"]),
-            Reply::Error(message) if message.starts_with(b"MISCONF")
-        ));
+            misconf("AOF requires rewrite")
+        );
         assert_eq!(client.call(&[b"GET", b"old"]), bulk(b"kept"));
         assert_eq!(
             client.call(&[b"BGREWRITEAOF"]),
