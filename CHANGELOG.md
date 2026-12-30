@@ -116,11 +116,13 @@ Because ReRu is pre-1.0, minor versions may include breaking changes.
   `aof_write_failures`, and `aof_last_write_error`. Recovery replays only
   complete transactions, retains the last acknowledged prefix and absolute
   TTLs, and persists lazy expiry changes after repair. Append-failed mutations
-  remain visible in memory and may become durable after recovery. A body-sync
-  failure with failed rollback leaves an unterminated transaction that restart
-  discards. If the final `EXEC` sync fails, ReRu attempts to void the commit
-  marker before rollback. Restart discards that batch only if voiding the marker
-  or rollback succeeds; if both fail, the batch may be replayed.
+  remain visible in memory and may become durable after recovery. Each AOF
+  transaction is written in one write followed by one sync. On sync failure
+  ReRu writes and syncs a same-length `VOID` marker before rollback; if voiding
+  and rollback both fail, restart may replay the batch. A power loss before
+  sync completes could persist `EXEC` without the full body. AOF rewrites
+  preserve pending changes made after their snapshot and skip empty replica
+  deltas.
 - `ZADD ... GT|LT INCR` compares the resulting score instead of the increment.
 - Negative hash-field expiry values are rejected instead of deleting fields.
 - Out-of-range score and weight literals are rejected instead of storing

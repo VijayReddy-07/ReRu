@@ -239,7 +239,7 @@ mutation; an append failure can still happen after mutation.
 | State | Write admission and recovery | Memory and restart |
 | --- | --- | --- |
 | Healthy (`ok`) | Writes proceed only when the file length equals the saved boundary. A write/open/sync error moves the AOF to `repairable`; a file shorter than the boundary moves it to `needs_rewrite`. | A command whose append fails after execution remains visible in memory and is queued for persistence. Restart replays complete transactions and their absolute TTLs. |
-| Failed, repairable | Until repair succeeds, later writes return `MISCONF` before mutation. The next write admission truncates to the saved boundary, syncs, and verifies the exact length; if successful, that write proceeds. | Reads see the current in-memory dataset, including mutations from an append-failed command. Lazy expiry may remove a key and marks it for persistence; active expiry pauses. Restart keeps the acknowledged prefix and discards an unterminated transaction. If a failure follows the `EXEC` marker, ReRu overwrites the marker in place before truncating, so the batch is unterminated even if truncation fails. If that overwrite also fails, restart may replay the batch. |
+| Failed, repairable | Until repair succeeds, later writes return `MISCONF` before mutation. The next write admission truncates to the saved boundary, syncs, and verifies the exact length; if successful, that write proceeds. | Reads see the current in-memory dataset, including mutations from an append-failed command. Lazy expiry may remove a key and marks it for persistence; active expiry pauses. Restart keeps the acknowledged prefix and discards an unterminated transaction. After a failed sync, ReRu overwrites the `EXEC` marker in place with `VOID` before truncating, so replay discards the batch even if truncation fails. If voiding also fails, restart may replay the batch. |
 | Truncation failed | This remains `repairable`; no append is attempted after an unverified tail. Each write is refused before mutation until a later repair verifies the saved boundary, or a successful `BGREWRITEAOF` replaces the file. | In-memory values remain visible as above. Restart replays complete `EXEC` batches only and truncates an open or partial tail. |
 | AOF shortened (`needs_rewrite`) | Writes are refused before mutation until `BGREWRITEAOF` succeeds or the process restarts and replays the available file to establish a new boundary. | The running process retains its current memory. A rewrite persists that dataset. Restart cannot restore an acknowledged prefix that was physically lost; it replays only complete transactions still present in the file, with absolute TTLs. |
 
@@ -255,16 +255,17 @@ or `needs_rewrite`), `aof_last_synced_size`, `aof_write_failures`, and
 `aof_last_write_error`. The error field replaces carriage returns and newlines
 with spaces.
 
-Each append commits in two phases: ReRu writes and syncs the transaction body,
-then writes and syncs its closing `EXEC` marker. If syncing the body fails and
-truncation also fails, restart replay discards the unterminated `MULTI` batch
-and keeps the previously synced prefix, including its TTLs. If the final `EXEC`
-sync fails, the marker is already in the file, so ReRu first overwrites it in
-place with a non-commit command of the same length, then truncates. Restart
-therefore discards the batch even when truncation fails. If the overwrite itself
-also fails, restart may replay the complete batch. This recovery behavior is
-ReRu-specific; Redis's AOF recovery
-and multi-part format differ.
+Each append writes the whole `MULTI`/commands/`EXEC` transaction once, then
+syncs once. A failed write is rolled back to the saved boundary; if truncation
+also fails, replay discards the unterminated transaction and keeps the
+previously synced prefix, including its TTLs. If the sync fails, ReRu overwrites
+the `EXEC` marker in place with the same-length `VOID` command and syncs it
+before trying rollback. Replay then discards the batch even if truncation
+fails. If voiding also fails, restart may replay the complete batch. A power
+loss before the sync completes could persist the `EXEC` marker without all of
+its body; this single-file format has no commit checksum to rule out that
+storage-ordering risk. This recovery behavior is ReRu-specific; Redis's AOF
+recovery and multi-part format differ.
 See
 [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/).
 
@@ -637,8 +638,10 @@ the snapshot without copying a tail; other metadata errors abort the command.
 The worker writes a compact RESP transaction to a unique adjacent temporary
 file. Client writes continue appending to the original file. At installation,
 the worker locks the command gate and aborts if an append failure or successful
-repair changed the AOF state since the snapshot. It copies the exact appended
-tail when the source existed at the start. A source that disappears before
+repair changed the AOF state since the snapshot; failed write admissions during
+repair do not invalidate it. It copies the exact appended tail when the source
+existed at the start. Before releasing the gate, it appends any still-pending
+changes made after the snapshot. A source that disappears before
 installation aborts the rewrite. If the source was initially missing,
 installation refuses to overwrite a file that has reappeared. The worker syncs
 the temporary file, closes handles, and installs it. Errors before replacement
