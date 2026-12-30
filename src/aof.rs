@@ -228,7 +228,39 @@ fn verify_rewrite_snapshot(
 
 // Caller holds command_gate so no append can race with copying the tail or
 // replacing the file. Close all handles before rename for Windows compatibility.
-fn install_rewrite(path: &Path, temporary: &Path, offset: Option<u64>) -> io::Result<u64> {
+fn sync_rewrite_directory(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        return File::open(
+            path.parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or(Path::new(".")),
+        )?
+        .sync_all();
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
+fn install_rewrite(
+    path: &Path,
+    temporary: &Path,
+    offset: Option<u64>,
+    state: &State,
+) -> io::Result<u64> {
+    install_rewrite_with_sync(path, temporary, offset, state, sync_rewrite_directory)
+}
+
+fn install_rewrite_with_sync(
+    path: &Path,
+    temporary: &Path,
+    offset: Option<u64>,
+    state: &State,
+    sync_directory: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<u64> {
     let mut output = OpenOptions::new().append(true).open(temporary)?;
     if let Some(offset) = offset {
         let mut original = File::open(path)?;
@@ -259,15 +291,8 @@ fn install_rewrite(path: &Path, temporary: &Path, offset: Option<u64>) -> io::Re
     } else {
         fs::hard_link(temporary, path)?;
     }
-    // Sync the directory entry after rename on Unix. Windows directory fsync is
-    // unavailable through std; power-loss durability there is filesystem-dependent.
-    #[cfg(unix)]
-    File::open(
-        path.parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new(".")),
-    )?
-    .sync_all()?;
+    state.reset(size);
+    sync_directory(path)?;
     Ok(size)
 }
 
@@ -318,8 +343,7 @@ fn rewrite_file(
     // The snapshot predates later appends; a newer failure may be absent from
     // both the snapshot and the successfully appended tail.
     verify_rewrite_snapshot(&store.aof_state, snapshot_failures, snapshot_repairs)?;
-    let size = install_rewrite(path, &temporary.0, offset)?;
-    store.aof_state.reset(size);
+    let size = install_rewrite(path, &temporary.0, offset, &store.aof_state)?;
     store.pending_keys.lock().unwrap().clear();
     store.entries.lock().unwrap().clear_expired_keys();
     Ok(size)
@@ -1047,7 +1071,7 @@ mod tests {
         fs::write(&temp, b"compacted-base").unwrap();
         let expected = b"compacted-basenew-writes\0\xff";
         assert_eq!(
-            install_rewrite(&path, &temp, Some(11)).unwrap(),
+            install_rewrite(&path, &temp, Some(11), &State::default()).unwrap(),
             expected.len() as u64
         );
         assert_eq!(fs::read(&path).unwrap(), expected);
@@ -1061,7 +1085,7 @@ mod tests {
         fs::write(&path, b"keep-original").unwrap();
         fs::write(&temp, b"replacement").unwrap();
         let guard = Temporary(temp.clone());
-        assert!(install_rewrite(&path, &temp, Some(100)).is_err());
+        assert!(install_rewrite(&path, &temp, Some(100), &State::default()).is_err());
         assert_eq!(fs::read(&path).unwrap(), b"keep-original");
         drop(guard);
         assert!(!temp.exists());
@@ -1074,10 +1098,34 @@ mod tests {
         fs::write(&path, b"reappeared-aof").unwrap();
         fs::write(&temp, b"replacement").unwrap();
         let guard = Temporary(temp.clone());
-        assert!(install_rewrite(&path, &temp, None).is_err());
+        assert!(install_rewrite(&path, &temp, None, &State::default()).is_err());
         assert_eq!(fs::read(&path).unwrap(), b"reappeared-aof");
         drop(guard);
         assert!(!temp.exists());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn directory_sync_error_keeps_the_installed_aof_boundary() {
+        let (path, temp) = paths();
+        fs::write(&path, b"old-logtail").unwrap();
+        fs::write(&temp, b"base").unwrap();
+        let guard = Temporary(temp.clone());
+        let state = State::default();
+        state.last_synced_pos.store(7, Ordering::Release);
+
+        let result = install_rewrite_with_sync(&path, &temp, Some(7), &state, |_| {
+            Err(io::Error::other("injected directory sync failure"))
+        });
+
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "injected directory sync failure"
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"basetail");
+        assert_eq!(state.last_synced_pos.load(Ordering::Acquire), 8);
+        assert_eq!(state.label(), "ok");
+        drop(guard);
         fs::remove_file(path).unwrap();
     }
 

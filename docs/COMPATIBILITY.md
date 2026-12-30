@@ -645,8 +645,10 @@ the temporary file, closes handles, and installs it. Errors before replacement
 leave the original AOF intact; ordinary errors clean up the temporary file.
 Process termination may leave an unused temporary file, which startup ignores.
 Unix also syncs the containing directory; a directory-sync error after rename
-reports an error even though replacement has occurred. Windows power-loss
-durability needs further validation.
+reports an error even though replacement has occurred. The saved AOF boundary
+is updated immediately after replacement, before that directory sync, so later
+writes use the installed file's size. Windows power-loss durability needs
+further validation.
 
 The worker preserves supported types, absolute expiry and stream last-generated
 IDs, consumer groups, pending ownership and delivery counts. Only one rewrite
