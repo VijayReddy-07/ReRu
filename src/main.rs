@@ -1908,7 +1908,7 @@ fn execute_command(
             }
         }
     } else {
-        protocol::error("unknown command")
+        protocol::unknown_command(command)
     }
 }
 
@@ -1941,7 +1941,7 @@ fn validate_queued(command: &[Vec<u8>]) -> Result<(), Vec<u8>> {
     } else if let Some(valid) = command_table::queued_arity(command) {
         valid
     } else {
-        return Err(protocol::error("unknown command"));
+        return Err(protocol::unknown_command(command));
     };
     if valid {
         Ok(())

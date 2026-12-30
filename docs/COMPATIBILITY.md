@@ -632,7 +632,11 @@ Redis's matching reason, including the offending byte for `expected '$'` and
 `expected '*'`; a non-printable offending byte is shown as `?`. Inline commands
 are not supported; a frame whose first byte is not `*` gets the `expected '*'`
 error and the connection closes. ReRu also rejects unexpected bytes after a
-bulk value, where Redis ignores them.
+bulk value, where Redis ignores them. Unknown commands match Redis 8.10.2's
+error reply (`ERR unknown command '<name>'`, plus
+`, with args beginning with: '<arg>' ... ` when arguments are present),
+capping the command name and argument preview at 128 bytes and replacing `\r`
+and `\n` with spaces, both directly and at queue time inside `MULTI`.
 
 `HELLO` and `HELLO 2` return a RESP2 properties array containing ReRu's actual
 name/version, protocol 2, stable connection ID, standalone mode, a `role` token
