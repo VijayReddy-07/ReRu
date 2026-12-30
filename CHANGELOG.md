@@ -118,8 +118,9 @@ Because ReRu is pre-1.0, minor versions may include breaking changes.
   TTLs, and persists lazy expiry changes after repair. Append-failed mutations
   remain visible in memory and may become durable after recovery. A body-sync
   failure with failed rollback leaves an unterminated transaction that restart
-  discards. If the final `EXEC` sync fails, the commit marker is first voided in
-  place, so restart also discards that batch when rollback fails.
+  discards. If the final `EXEC` sync fails, ReRu attempts to void the commit
+  marker before rollback. Restart discards that batch only if voiding the marker
+  or rollback succeeds; if both fail, the batch may be replayed.
 - `ZADD ... GT|LT INCR` compares the resulting score instead of the increment.
 - Negative hash-field expiry values are rejected instead of deleting fields.
 - Out-of-range score and weight literals are rejected instead of storing
