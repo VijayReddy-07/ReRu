@@ -27,6 +27,7 @@ pub struct State {
     pub last_synced_pos: AtomicU64,
     health: AtomicU8,
     failures: AtomicU64,
+    repairs: AtomicU64,
     last_error: Mutex<String>,
     #[cfg(debug_assertions)]
     faults: FaultInjection,
@@ -38,6 +39,7 @@ impl Default for State {
             last_synced_pos: AtomicU64::new(0),
             health: AtomicU8::new(HEALTHY),
             failures: AtomicU64::new(0),
+            repairs: AtomicU64::new(0),
             last_error: Mutex::new(String::new()),
             #[cfg(debug_assertions)]
             faults: FaultInjection::from_env(),
@@ -75,6 +77,10 @@ impl State {
 
     fn failure_count(&self) -> u64 {
         self.failures.load(Ordering::Acquire)
+    }
+
+    fn repair_count(&self) -> u64 {
+        self.repairs.load(Ordering::Acquire)
     }
 
     #[cfg(debug_assertions)]
@@ -207,6 +213,19 @@ impl Drop for Temporary {
     }
 }
 
+fn verify_rewrite_snapshot(
+    state: &State,
+    snapshot_failures: u64,
+    snapshot_repairs: u64,
+) -> io::Result<()> {
+    if state.failure_count() != snapshot_failures || state.repair_count() != snapshot_repairs {
+        return Err(invalid(
+            "AOF state changed while rewrite snapshot was being written",
+        ));
+    }
+    Ok(())
+}
+
 // Caller holds command_gate so no append can race with copying the tail or
 // replacing the file. Close all handles before rename for Windows compatibility.
 fn install_rewrite(path: &Path, temporary: &Path, offset: Option<u64>) -> io::Result<u64> {
@@ -257,6 +276,7 @@ fn rewrite_file(
     entries: HashMap<Vec<u8>, Entry>,
     offset: Option<u64>,
     snapshot_failures: u64,
+    snapshot_repairs: u64,
     store: &Store,
 ) -> io::Result<u64> {
     let mut name = path
@@ -297,11 +317,7 @@ fn rewrite_file(
     let _gate = store.command_gate.lock().unwrap();
     // The snapshot predates later appends; a newer failure may be absent from
     // both the snapshot and the successfully appended tail.
-    if store.aof_state.failure_count() != snapshot_failures {
-        return Err(invalid(
-            "AOF failed while rewrite snapshot was being written",
-        ));
-    }
+    verify_rewrite_snapshot(&store.aof_state, snapshot_failures, snapshot_repairs)?;
     let size = install_rewrite(path, &temporary.0, offset)?;
     store.aof_state.reset(size);
     store.pending_keys.lock().unwrap().clear();
@@ -336,12 +352,20 @@ pub fn bgrewrite(command: &[Vec<u8>], store: &Store) -> Vec<u8> {
         }
     };
     let snapshot_failures = store.aof_state.failure_count();
+    let snapshot_repairs = store.aof_state.repair_count();
     let entries = store.entries.lock().unwrap().snapshot();
     let worker_store = Arc::clone(store);
     let result = std::thread::Builder::new()
         .name("aof-rewrite".into())
         .spawn(move || {
-            let result = rewrite_file(&path, entries, offset, snapshot_failures, &worker_store);
+            let result = rewrite_file(
+                &path,
+                entries,
+                offset,
+                snapshot_failures,
+                snapshot_repairs,
+                &worker_store,
+            );
             let state = &worker_store.aof_rewrite;
             match result {
                 Ok(size) => {
@@ -708,8 +732,9 @@ fn repair(path: &Path, state: &State) -> io::Result<()> {
     state
         .health
         .compare_exchange(REPAIRABLE, HEALTHY, Ordering::AcqRel, Ordering::Acquire)
-        .map(|_| ())
-        .map_err(|_| invalid("AOF state changed during repair"))
+        .map_err(|_| invalid("AOF state changed during repair"))?;
+    state.repairs.fetch_add(1, Ordering::Release);
+    Ok(())
 }
 
 pub fn append(
@@ -1053,6 +1078,25 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"reappeared-aof");
         drop(guard);
         assert!(!temp.exists());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn successful_repair_during_rewrite_invalidates_its_snapshot() {
+        let (path, _) = paths();
+        fs::write(&path, b"safe-tail").unwrap();
+        let state = State::default();
+        state.last_synced_pos.store(4, Ordering::Release);
+        state.health.store(REPAIRABLE, Ordering::Release);
+        let snapshot_failures = state.failure_count();
+        let snapshot_repairs = state.repair_count();
+
+        repair(&path, &state).unwrap();
+
+        assert_eq!(fs::read(&path).unwrap(), b"safe");
+        assert_eq!(state.repair_count(), snapshot_repairs + 1);
+        assert!(verify_rewrite_snapshot(&state, snapshot_failures, snapshot_repairs).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"safe");
         fs::remove_file(path).unwrap();
     }
 
