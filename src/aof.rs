@@ -226,25 +226,25 @@ fn verify_rewrite_snapshot(
     Ok(())
 }
 
-// Caller holds command_gate so no append can race with copying the tail or
-// replacing the file. Close all handles before rename for Windows compatibility.
+// Sync the directory entry after rename on Unix. Windows directory fsync is
+// unavailable through std; power-loss durability there is filesystem-dependent.
+#[cfg(unix)]
 fn sync_rewrite_directory(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        return File::open(
-            path.parent()
-                .filter(|parent| !parent.as_os_str().is_empty())
-                .unwrap_or(Path::new(".")),
-        )?
-        .sync_all();
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Ok(())
-    }
+    File::open(
+        path.parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(Path::new(".")),
+    )?
+    .sync_all()
 }
 
+#[cfg(not(unix))]
+fn sync_rewrite_directory(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+// Caller holds command_gate so no append can race with copying the tail or
+// replacing the file. Close all handles before rename for Windows compatibility.
 fn install_rewrite(
     path: &Path,
     temporary: &Path,
