@@ -129,6 +129,8 @@ Because ReRu is pre-1.0, minor versions may include breaking changes.
   absent.
 - AOF replay now accepts rewritten commands that exceed the client byte
   limit after `RENAME` or `COPY` gives a large item a longer key.
+- Match Redis errors for conflicting `ZADD` options, multiple pairs with
+  `ZADD INCR`, negative `SETRANGE` offsets and extra `BITOP NOT` sources.
 - The Docker image builds again. It had failed since the benchmark suite was
   added.
 - `COMMAND INFO` reports no key positions for `SLOWLOG` and its subcommands.
