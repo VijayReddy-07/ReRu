@@ -587,6 +587,8 @@ fn serve_replica(
     write_snapshot_frame(&mut stream, &initial)?;
     attached.set_online();
     let probe = client.disconnect_probe()?;
+    let _blocking = probe.begin_block();
+
     while !client.killed() {
         match receiver.recv_timeout(Duration::from_millis(200)) {
             Ok(snapshot) => write_snapshot_frame(&mut stream, &snapshot)?,
