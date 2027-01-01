@@ -1949,8 +1949,12 @@ fn validate_queued(command: &[Vec<u8>]) -> Result<(), Vec<u8>> {
         let help = connection::client_subcommand_name(command)
             .or_else(|| stream_groups::help_name(command))
             .or_else(|| {
-                command_table::stats_name(command)
-                    .filter(|n| matches!(*n, "pubsub|help" | "config|help"))
+                command_table::stats_name(command).filter(|n| {
+                    matches!(
+                        *n,
+                        "pubsub|help" | "config|help" | "latency|help" | "slowlog|help"
+                    )
+                })
             });
         let lower = help.map_or_else(
             || String::from_utf8_lossy(name).to_ascii_lowercase(),
