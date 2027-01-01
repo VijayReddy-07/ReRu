@@ -26,7 +26,7 @@ tests; it does not certify complete compatibility with Redis.
 | Connection close | `QUIT` | Ignores extra arguments, replies OK, and closes the connection |
 | Authentication | `AUTH`, `ACL WHOAMI` | Startup-configured password for the default user, connection-local authentication and authenticated ReRu replication |
 | Configuration | [`CONFIG HELP`](https://redis.io/docs/latest/commands/config-help/), `CONFIG GET`, `CONFIG SET`, [`CONFIG RESETSTAT`](https://redis.io/docs/latest/commands/config-resetstat/) | Runtime `maxmemory`, `maxmemory-policy`, `maxclients`, `latency-monitor-threshold`, `slowlog-log-slower-than`, and `slowlog-max-len`; GET also reports AOF enabled/fsync mode, configured RDB dir/dbfilename, actual bound address through `bind`, and actual bound port through `port` (including OS-assigned ephemeral ports); `bind` and `port` are read-only at runtime; RESETSTAT clears counters exposed by INFO and leaves the slowlog intact |
-| Observability | `INFO`, [`LATENCY LATEST`](https://redis.io/docs/latest/commands/latency-latest/), [`LATENCY HISTORY`](https://redis.io/docs/latest/commands/latency-history/), [`LATENCY RESET`](https://redis.io/docs/latest/commands/latency-reset/), [`LATENCY HISTOGRAM`](https://redis.io/docs/latest/commands/latency-histogram/), [`SLOWLOG GET`](https://redis.io/docs/latest/commands/slowlog-get/), [`SLOWLOG LEN`](https://redis.io/docs/latest/commands/slowlog-len/), [`SLOWLOG RESET`](https://redis.io/docs/latest/commands/slowlog-reset/) | Partial `server`, `memory`, `stats`, `clients`, `persistence`, `commandstats`, `latencystats`, and `keyspace` INFO sections, which accept multiple sections and the `all`, `everything`, and `default` aliases (`INFO keyspace` reports `db0` with `keys`, `expires`, `avg_ttl`, and `subexpiry`); only the `command` latency event is implemented, blocking commands are excluded so wait time is not counted, same-second spikes merge by maximum, up to 160 recent samples are retained, and `LATENCY` commands are not monitored. Commands queued in `MULTI` are not timed individually; `EXEC` is measured as one command. `LATENCY HISTOGRAM` does not use that monitor: it is always on and counts queued commands one by one. The slowlog records the newest commands first, keeps at most `slowlog-max-len` entries, treats a negative `slowlog-log-slower-than` as disabled, and truncates entries to 32 arguments and 128 bytes per argument; `SLOWLOG GET` defaults to 10 entries and accepts `-1` for all. Blocking commands are not added to the slowlog and queued commands are not logged individually |
+| Observability | [`LATENCY HELP`](https://redis.io/docs/latest/commands/latency-help/), [`SLOWLOG HELP`](https://redis.io/docs/latest/commands/slowlog-help/), `INFO`, [`LATENCY LATEST`](https://redis.io/docs/latest/commands/latency-latest/), [`LATENCY HISTORY`](https://redis.io/docs/latest/commands/latency-history/), [`LATENCY RESET`](https://redis.io/docs/latest/commands/latency-reset/), [`LATENCY HISTOGRAM`](https://redis.io/docs/latest/commands/latency-histogram/), [`SLOWLOG GET`](https://redis.io/docs/latest/commands/slowlog-get/), [`SLOWLOG LEN`](https://redis.io/docs/latest/commands/slowlog-len/), [`SLOWLOG RESET`](https://redis.io/docs/latest/commands/slowlog-reset/) | Partial `server`, `memory`, `stats`, `clients`, `persistence`, `commandstats`, `latencystats`, and `keyspace` INFO sections, which accept multiple sections and the `all`, `everything`, and `default` aliases (`INFO keyspace` reports `db0` with `keys`, `expires`, `avg_ttl`, and `subexpiry`); only the `command` latency event is implemented, blocking commands are excluded so wait time is not counted, same-second spikes merge by maximum, up to 160 recent samples are retained, and `LATENCY` commands are not monitored. Commands queued in `MULTI` are not timed individually; `EXEC` is measured as one command. `LATENCY HISTOGRAM` does not use that monitor: it is always on and counts queued commands one by one. The slowlog records the newest commands first, keeps at most `slowlog-max-len` entries, treats a negative `slowlog-log-slower-than` as disabled, and truncates entries to 32 arguments and 128 bytes per argument; `SLOWLOG GET` defaults to 10 entries and accepts `-1` for all. Blocking commands are not added to the slowlog and queued commands are not logged individually |
 | Replication | [`REPLICAOF`](https://redis.io/docs/latest/commands/replicaof/) | Runtime promotion and retargeting between ReRu servers; see [Persistence and replication](#persistence-and-replication) |
 | Server time | `TIME` | Epoch seconds and microseconds as RESP2 bulk strings |
 | Persistence | `SAVE`, `BGSAVE`, `LASTSAVE`, `DUMP`, `RESTORE`, `BGREWRITEAOF` | Initial Redis RDB interoperability; supported values, key and hash field expiry, checksums, REPLACE/ABSTTL; manual single-file AOF compaction |
@@ -55,7 +55,7 @@ entries, and `COMMAND COUNT` counts those entries. Redis documents
 [`XINFO HELP`](https://redis.io/docs/latest/commands/xinfo-help/) return RESP2
 arrays of simple strings with ReRu's supported stream syntax.
 
-ReRu lists **284 commands and subcommands**. Of these, **276 match (60.1%)** the
+ReRu lists **286 commands and subcommands**. Of these, **278 match (60.6%)** the
 459 entries in the pinned Redis 8.10.2 command JSON inventory. The other eight
 are vector commands absent from that inventory. This measures command names.
 Run
@@ -277,6 +277,45 @@ replay, and a large string is re-encoded on every write until BGREWRITEAOF.
 A dataset larger than 512 MiB cannot be snapshotted and returns MISCONF. A failed AOF write leaves the in-memory value in place, returns
 `-MISCONF`, and keeps the connection open. Snapshot key counts are bounded by
 the payload size instead of a fixed 1,000,000-key cap.
+
+### AOF append failures
+
+The saved boundary is the byte offset after the last fully synced `MULTI`/`EXEC`
+batch. Reads remain available in every state. Writes are admitted before
+mutation; an append failure can still happen after mutation.
+
+| State | Write admission and recovery | Memory and restart |
+| --- | --- | --- |
+| Healthy (`ok`) | Writes proceed only when the file length equals the saved boundary. A write/open/sync error moves the AOF to `repairable`; a file shorter than the boundary moves it to `needs_rewrite`. | A command whose append fails after execution remains visible in memory and is queued for persistence. Restart replays complete transactions and their absolute TTLs. |
+| Failed, repairable | Until repair succeeds, later writes return `MISCONF` before mutation. The next write admission truncates to the saved boundary, syncs, and verifies the exact length; if successful, that write proceeds. | Reads see the current in-memory dataset, including mutations from an append-failed command. Lazy expiry may remove a key and marks it for persistence; active expiry pauses. Restart keeps the acknowledged prefix and discards an unterminated transaction. After a failed sync, ReRu overwrites the `EXEC` marker in place with `VOID` before truncating, so replay discards the batch even if truncation fails. If voiding also fails, restart may replay the batch. |
+| Truncation failed | This remains `repairable`; no append is attempted after an unverified tail. Each write is refused before mutation until a later repair verifies the saved boundary, or a successful `BGREWRITEAOF` replaces the file. | In-memory values remain visible as above. Restart replays complete `EXEC` batches only and truncates an open or partial tail. |
+| AOF shortened (`needs_rewrite`) | Writes are refused before mutation until `BGREWRITEAOF` succeeds or the process restarts and replays the available file to establish a new boundary. | The running process retains its current memory. A rewrite persists that dataset. Restart cannot restore an acknowledged prefix that was physically lost; it replays only complete transactions still present in the file, with absolute TTLs. |
+
+`EXEC` is refused as a whole if admission fails before it runs. If its append
+fails after execution, the transaction remains visible in memory and is queued
+for recovery. An append-failed command may therefore become durable after a
+later successful append or rewrite; a write refused by admission does not
+mutate memory. `PFCOUNT` is gated because it may update the HyperLogLog cache.
+
+`INFO persistence` retains the existing AOF fields and adds
+`aof_last_write_status` (`ok` or `err`), `aof_write_state` (`ok`, `repairable`,
+or `needs_rewrite`), `aof_last_synced_size`, `aof_write_failures`, and
+`aof_last_write_error`. The error field replaces carriage returns and newlines
+with spaces.
+
+Each append writes the whole `MULTI`/commands/`EXEC` transaction once, then
+syncs once. A failed write is rolled back to the saved boundary; if truncation
+also fails, replay discards the unterminated transaction and keeps the
+previously synced prefix, including its TTLs. If the sync fails, ReRu overwrites
+the `EXEC` marker in place with the same-length `VOID` command and syncs it
+before trying rollback. Replay then discards the batch even if truncation
+fails. If voiding also fails, restart may replay the complete batch. A power
+loss before the sync completes could persist the `EXEC` marker without all of
+its body; this single-file format has no commit checksum to rule out that
+storage-ordering risk. This recovery behavior is ReRu-specific; Redis's AOF
+recovery and multi-part format differ.
+See
+[Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/).
 
 ## Memory limit and eviction
 
@@ -701,8 +740,8 @@ Behavior references: [XREADGROUP](https://redis.io/docs/latest/commands/xreadgro
   for a full sync. Replicas configured with `--snapshot` still write a complete
   local snapshot for each update. Redis PSYNC, partial resynchronization,
   acknowledgments, WAIT and failover are not implemented.
-- Persistence errors do not roll back the in-memory command. Disk failure
-  recovery and configurable durability policy need further work.
+- Snapshot and replication persistence errors do not roll back the in-memory
+  command. AOF append failure and recovery behavior is described above.
 
 ### Runtime role changes (`REPLICAOF`)
 
@@ -770,15 +809,25 @@ Differences from Redis 8.10.2:
 ### AOF compaction
 
 `BGREWRITEAOF` requires AOF mode and starts a Rust worker thread. ReRu clones the
-dataset and records the current AOF offset under the command gate. The worker
-writes a compact RESP transaction to a unique adjacent temporary file. Client
-writes continue appending to the original file. At installation, the worker
-locks the command gate, copies the exact appended tail, syncs the temporary file,
-closes handles, and renames it over the original. Errors before replacement leave
-the original AOF intact; ordinary errors clean up the temporary file. Process
-termination may leave an unused temporary file, which startup ignores. Unix also
-syncs the containing directory; a directory-sync error after rename reports an
-error even though replacement has occurred. Windows power-loss durability needs
+dataset and records the current AOF offset under the command gate. If the AOF is
+missing with `NotFound` at that point, ReRu marks it `needs_rewrite` and writes
+the snapshot without copying a tail; other metadata errors abort the command.
+The worker writes a compact RESP transaction to a unique adjacent temporary
+file. Client writes continue appending to the original file. At installation,
+the worker locks the command gate and aborts if an append failure or successful
+repair changed the AOF state since the snapshot; failed write admissions during
+repair do not invalidate it. It copies the exact appended tail when the source
+existed at the start. Before releasing the gate, it appends any still-pending
+changes made after the snapshot. A source that disappears before
+installation aborts the rewrite. If the source was initially missing,
+installation refuses to overwrite a file that has reappeared. The worker syncs
+the temporary file, closes handles, and installs it. Errors before replacement
+leave the original AOF intact; ordinary errors clean up the temporary file.
+Process termination may leave an unused temporary file, which startup ignores.
+Unix also syncs the containing directory; a directory-sync error after rename
+reports an error even though replacement has occurred. The saved AOF boundary
+is updated immediately after replacement, before that directory sync, so later
+writes use the installed file's size. Windows power-loss durability needs
 further validation.
 
 The worker preserves supported types, absolute expiry and stream last-generated
@@ -792,6 +841,10 @@ need performance and crash-fault testing.
 `INFO persistence` adds `aof_enabled`, `aof_rewrite_in_progress`,
 `aof_last_bgrewrite_status`, `aof_rewrites` (successful rewrites since startup),
 `aof_current_size`, and `aof_base_size` (size at startup or last successful rewrite).
+It also reports `aof_last_write_status`, `aof_write_state`,
+`aof_last_synced_size`, `aof_write_failures`, and the sanitized
+`aof_last_write_error`; see [AOF append failures](#aof-append-failures) for
+state transitions and recovery.
 `CONFIG GET appendonly` and `CONFIG GET appendfsync` report the startup mode and
 fixed `always` fsync policy; changing these through CONFIG SET is unsupported.
 
