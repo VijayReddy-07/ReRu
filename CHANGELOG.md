@@ -30,6 +30,8 @@ Because ReRu is pre-1.0, minor versions may include breaking changes.
 - Added `REPLICAOF NO ONE` and `REPLICAOF host port` to promote, demote and
   retarget a running server. Demotion releases blocked writers with `READONLY`
   and closes downstream replica links.
+- Added the `INFO server` section with the ReRu version, bound TCP port,
+  process and platform details, server mode, and monotonic uptime.
 - Added the runtime `timeout` setting to `CONFIG GET`/`CONFIG SET` (default
   `0`, disabled), closing idle clients and freeing their client-limit slots.
   Active commands, blocked clients, Pub/Sub subscribers, and replica links are

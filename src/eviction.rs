@@ -160,8 +160,25 @@ pub fn info(command: &[Vec<u8>], store: &Store) -> Vec<u8> {
         })
     };
     let mut report = String::new();
-    // Redis emits clients, memory, persistence, stats, commandstats,
+    // Redis emits server, clients, memory, persistence, stats, commandstats,
     // latencystats, then keyspace.
+    if wanted(b"server") {
+        let uptime = store.started_at.elapsed().as_secs();
+        let mode = if store.cluster.is_some() {
+            "cluster"
+        } else {
+            "standalone"
+        };
+        report.push_str(&format!(
+            "# Server\r\nreru_version:{}\r\nredis_mode:{mode}\r\nos:{}\r\narch_bits:{}\r\nprocess_id:{}\r\ntcp_port:{}\r\nuptime_in_seconds:{uptime}\r\nuptime_in_days:{}\r\n\r\n",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            usize::BITS,
+            std::process::id(),
+            store.bound_address.port(),
+            uptime / 86_400,
+        ));
+    }
     if wanted(b"clients") {
         report.push_str(&store.clients.info(store.client_registry.blocked_count()));
     }
