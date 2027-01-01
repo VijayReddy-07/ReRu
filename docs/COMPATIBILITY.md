@@ -589,8 +589,8 @@ subcommand arity errors name the command or `parent|subcommand`, and unknown
 subcommands are reported. A few stream keyword comparisons remain exact rather
 than C-string (`XADD`/`XTRIM`/`XGROUP`/`XAUTOCLAIM` options with a NUL suffix),
 `XAUTOCLAIM`'s start ID, `XGROUP SETID`, and `XREAD` IDs do not accept `+`/`-`,
-`XGROUP DESTROY` on a missing key replies 0, and `ENTRIESREAD` uses the generic
-integer error and its reporting differs from Redis. `XREAD`, `XREADGROUP`, and
+and `ENTRIESREAD` uses the generic integer error and its reporting differs from
+Redis. `XREAD`, `XREADGROUP`, and
 `XTRIM` return the argument-count error only below their declared arity, and bad
 options return `ERR syntax error`, as covered by `tests/arity_and_syntax.rs`.
 `XAUTOCLAIM` implements bounded scanning

@@ -123,6 +123,9 @@ Because ReRu is pre-1.0, minor versions may include breaking changes.
 
 ### Fixed
 
+- `XGROUP DESTROY` returns Redis's missing-key error when the stream key does
+  not exist, while still returning `0` when the stream exists but the group is
+  absent.
 - AOF replay now accepts rewritten commands that exceed the client byte
   limit after `RENAME` or `COPY` gives a large item a longer key.
 - The Docker image builds again. It had failed since the benchmark suite was
