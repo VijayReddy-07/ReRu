@@ -147,22 +147,23 @@ fn diagnostic_help_is_keyless_and_queues_on_a_read_only_replica() {
         (
             "slowlog",
             "slowlog|help",
-            [
+            &[
                 "SLOWLOG HELP",
                 "SLOWLOG GET [count]",
                 "SLOWLOG LEN",
                 "SLOWLOG RESET",
-            ],
+            ][..],
         ),
         (
             "latency",
             "latency|help",
-            [
+            &[
                 "LATENCY HELP",
+                "LATENCY HISTOGRAM [command ...]",
                 "LATENCY LATEST",
                 "LATENCY HISTORY <event>",
                 "LATENCY RESET [event ...]",
-            ],
+            ][..],
         ),
     ] {
         let help = array(
@@ -185,11 +186,16 @@ fn diagnostic_help_is_keyless_and_queues_on_a_read_only_replica() {
             fields[3..6],
             [Reply::Integer(0), Reply::Integer(0), Reply::Integer(0)]
         );
+        let invalid = [parent.as_bytes(), b"HELP", b"extra"];
+        let error = Reply::Error(
+            format!("ERR wrong number of arguments for '{name}' command").into_bytes(),
+        );
+        assert_eq!(c.call(&invalid), error);
+        assert_eq!(c.call(&[b"MULTI"]), ok());
+        assert_eq!(c.call(&invalid), error);
         assert_eq!(
-            c.call(&[parent.as_bytes(), b"HELP", b"extra"]),
-            Reply::Error(
-                format!("ERR wrong number of arguments for '{name}' command").into_bytes()
-            )
+            c.call(&[b"EXEC"]),
+            Reply::Error(b"EXECABORT Transaction discarded because of previous errors.".to_vec())
         );
         assert_eq!(c.call(&[b"MULTI"]), ok());
         assert_eq!(c.call(&cmd), client::queued());

@@ -133,6 +133,7 @@ impl Monitor {
         if command[1].eq_ignore_ascii_case(b"HELP") {
             return crate::protocol::help(&[
                 "LATENCY HELP",
+                "LATENCY HISTOGRAM [command ...]",
                 "LATENCY LATEST",
                 "LATENCY HISTORY <event>",
                 "LATENCY RESET [event ...]",
