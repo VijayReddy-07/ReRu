@@ -1,61 +1,60 @@
-# ReRu 0.1.0-alpha.2
+# ReRu 0.1.0-alpha.3
 
-15 November 2026 · Prerelease by Mansi Verma
+1 January 2027 · Prerelease by Mansi Verma
 
-ReRu is an experimental Redis-compatible server written primarily in safe Rust.
-This update expands cache behavior, command discovery, and a bounded Cluster
-milestone. It is intended for development and compatibility testing.
+ReRu is a Redis-compatible server written in Rust for development and
+compatibility testing. This preview expands command support and improves
+persistence recovery and operations.
 
 ## Highlights
 
-- Hash-field expiration: `HEXPIRE`, `HPEXPIRE`, absolute-time variants, TTL
-  inspection, `HPERSIST`, `HGETEX`, and `HSETEX`. Field deadlines are removed
-  on reads and in the background, and survive ReRu snapshot and AOF reload.
-- Static two-node Cluster routing: Redis hash slots and hash tags,
-  `CLUSTER KEYSLOT/SHARDS/SLOTS`, `MOVED`, and `CROSSSLOT`. The map is configured
-  at startup; it does not discover peers or migrate data.
-- `COMMAND`, `COMMAND COUNT`, and `COMMAND INFO` metadata discovery,
-  `ZRANGESTORE`, and `CONFIG RESETSTAT`.
-- `LCS` with length and index forms; `OBJECT ENCODING` and `OBJECT REFCOUNT`
-  for key inspection; and opt-in command latency monitoring through
-  `LATENCY LATEST`, `HISTORY`, and `RESET`.
-- Faster list operations through `VecDeque`, plus corrected blocking move
-  timeout replies and several sorted-set range edge cases.
-- Expanded project docs, reproducible benchmarks, a RESP parser fuzz target,
-  OpenSSF Scorecard, and contributor governance.
+- **Persistence.** AOF recovery tracks the last safe write boundary and blocks
+  writes when a failed append needs repair. Redis RDB and `DUMP`/`RESTORE`
+  preserve hash-field TTLs.
+- **Replication and Cluster.** Promote or retarget a ReRu replica at runtime
+  with `REPLICAOF`. The configured two-node Cluster supports manual slot
+  migration and includes `CLUSTER INFO`, `NODES`, and slot-key inspection.
+- **Data structures and queries.** Added sparse arrays, exact vector search
+  with member attributes, and `SORT`/`SORT_RO` with `BY` and `GET` patterns.
+- **Operations.** Added `INFO server`, command latency histograms, client
+  management commands, and bounded keyspace `SCAN`.
 
-The inventory has **228 of 459 Redis 8.10.2 command metadata names (49.7%)**.
-This is name presence, not a Redis completion percentage. See the
-[compatibility inventory](https://github.com/mansiverma897993/ReRu/blob/v0.1.0-alpha.2/docs/COMPATIBILITY.md)
-for supported behavior and known gaps.
+ReRu documents 288 commands and subcommands. Of these, **280 match the 459
+entries in the Redis 8.10.2 metadata inventory (61.0% command-name coverage)**,
+up from 49.7% in alpha.2. Supported options and behavior are listed in the
+[compatibility inventory](https://github.com/mansiverma897993/ReRu/blob/v0.1.0-alpha.3/docs/COMPATIBILITY.md).
 
 ## Install and verify
 
-Download the archive for Linux x86_64, macOS arm64/x86_64, or Windows x86_64
-from this release. Each archive has a matching `.sha256` file. To build from
-source with Rust 1.88 or newer:
+Download the archive and its SHA-256 checksum for Linux x86_64, macOS
+arm64/x86_64, or Windows x86_64 from the release page. You can also build the tag
+with Rust 1.88 or later.
 
 ```sh
-git clone --branch v0.1.0-alpha.2 --depth 1 https://github.com/mansiverma897993/ReRu.git
+git clone --branch v0.1.0-alpha.3 --depth 1 https://github.com/mansiverma897993/ReRu.git
 cd ReRu
-cargo test
-cargo build --release
+cargo build --locked --release
 ./target/release/reru --version
+./target/release/reru --port 6379
 ```
 
-On Windows, run `target\release\reru.exe --version`.
+On Windows, use `target\release\reru.exe`. The server binds to loopback by
+default. Connect with `redis-cli` and try `PING`, `SET greeting hello`, and
+`GET greeting`.
 
-The release gate runs formatting, Clippy with warnings denied, the Rust tests,
-and a release build. CI runs on Linux, macOS, and Windows and checks Rust 1.88
-compatibility. A two-node Redis 8.10.2 comparison checked slot vectors,
-topology shape, routing errors, and transaction replies.
+## Upgrading and known limits
 
-## Current limits
+- Back up persistence files before upgrading. Keep the original backups for
+  rollback because newly persisted types or options may require alpha.3.
+- Upgrade primaries and replicas together. Alpha.3 replication uses
+  `RERUREP2` and requires matching ReRu builds.
+- Use disposable data in a trusted development environment. See the open
+  [snapshot filename issue](https://github.com/mansiverma897993/ReRu/issues/309)
+  and [blocking queue issue](https://github.com/mansiverma897993/ReRu/issues/313).
+- The preview supports RESP2, default-user authentication, manual Cluster
+  migration, and a documented subset of Redis persistence. RESP3, TLS,
+  multi-user ACLs, Lua, Redis `PSYNC`, and automatic Cluster failover remain
+  outside this release's scope.
 
-ReRu remains **experimental**. It speaks RESP2 only. Cluster membership is
-static; there is no gossip, slot migration, or failover. Multi-user ACLs, TLS,
-Lua scripting, Redis `PSYNC`, and full RDB/AOF compatibility are still pending.
-Memory accounting is a logical estimate, and many Redis command options are
-not yet supported. Do not use this prerelease as a production Redis replacement.
-
-Licensed under [AGPL-3.0-only](https://github.com/mansiverma897993/ReRu/blob/v0.1.0-alpha.2/LICENSE).
+[Full changelog](https://github.com/mansiverma897993/ReRu/blob/v0.1.0-alpha.3/CHANGELOG.md)
+· [Compare with alpha.2](https://github.com/mansiverma897993/ReRu/compare/v0.1.0-alpha.2...v0.1.0-alpha.3)

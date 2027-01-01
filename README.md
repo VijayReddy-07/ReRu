@@ -16,7 +16,7 @@
 [![Redis reference](https://img.shields.io/badge/reference-Redis%208.10.2-6B645A?style=flat-square&labelColor=1A1714)](docs/COMPATIBILITY.md)
 [![Platforms](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows-6B645A?style=flat-square&labelColor=1A1714)](#quick-start)
 
-**ReRu speaks RESP2, so existing Redis clients connect without changes.**<br>
+**ReRu works with Redis clients using RESP2 and supported commands.**<br>
 It reimplements a growing slice of Redis and its persistence formats in safe, dependency-light Rust.
 
 [Quick start](#quick-start) ·
@@ -36,9 +36,8 @@ It reimplements a growing slice of Redis and its persistence formats in safe, de
 - **Familiar protocol.** Binary-safe RESP2 over TCP. Works with `redis-cli`,
   `redis-py`, `ioredis`, Lettuce, and any client that uses the supported
   commands.
-- **Small and readable.** About 21k lines of straight-line Rust with one
-  runtime dependency and no `unsafe`, enforced by `#![forbid(unsafe_code)]`.
-  Every subsystem is a plain module with its own tests.
+- **Safe Rust.** The server has one runtime dependency and uses
+  `#![forbid(unsafe_code)]`. Subsystems have their own modules and tests.
 - **Research-friendly.** Each command follows the pinned Redis 8.10.2
   reference, with differential tests against a live Redis where possible.
 
@@ -47,7 +46,8 @@ Compared with Redis, Valkey, Dragonfly, KeyDB, Redka, KiviDB, Garnet and Kvrocks
 
 ## Quick start
 
-Install a Rust toolchain (1.88 or newer), then build and run:
+Download a platform archive from [GitHub Releases](https://github.com/mansiverma897993/ReRu/releases),
+or install Rust 1.88 or newer to build and run from source.
 
 ```sh
 git clone https://github.com/mansiverma897993/ReRu.git
@@ -91,17 +91,17 @@ print(client.get("greeting"))
 
 | Area | What works |
 | --- | --- |
-| Data structures | Strings, lists, hashes with field TTLs, sets, sorted sets, bitmaps, streams with consumer groups, geospatial queries |
+| Data structures | Strings, lists, hashes with field TTLs, sets, sorted sets, bitmaps, streams with consumer groups, geospatial queries, sparse arrays, vector sets with exact search |
 | Cache behavior | Conditional writes, TTLs, background expiry, ten eviction policies, configurable memory estimates |
 | Transactions and messaging | `MULTI`, `EXEC`, `WATCH`, blocking reads, local Pub/Sub, stream acknowledgements, pending-message recovery |
-| Persistence | ReRu snapshots, single-file AOF with online rewrite, a tested subset of Redis RDB |
-| Replication | Read-only ReRu replicas over an authenticated snapshot-plus-stream protocol |
-| Static Cluster | Explicit two-node slot map with `CLUSTER KEYSLOT/SHARDS/SLOTS`, `MOVED`, and `CROSSSLOT`; no failover or migration |
+| Persistence | ReRu snapshots, single-file AOF with failure recovery and online rewrite, a tested subset of Redis RDB including hash-field TTLs |
+| Replication | Read-only ReRu replicas, changed-key propagation, and runtime promotion or retargeting with `REPLICAOF` |
+| Two-node Cluster | Configured slot routing, manual migration, and topology and slot-key inspection |
 | Auth and operations | Default-user `AUTH`, client limits, runtime memory configuration, partial `INFO` metrics |
 
-**228 of 459 command metadata entries** from Redis 8.10.2 have implementation
-paths: **49.7% command-name coverage**. This counts command names, not complete
-behavior. Supported options, differences, and tests are listed in the
+**280 of 459 Redis 8.10.2 command metadata entries (61.0%)** match ReRu's
+inventory. This measures command names. Supported options, differences, and
+tests are listed in the
 [compatibility inventory](docs/COMPATIBILITY.md).
 
 ## Architecture

@@ -1,10 +1,11 @@
 # ReRu roadmap
 
 ReRu implements Redis-compatible behavior incrementally. The current
-`0.1.0-alpha.2` preview covers strings and cache commands, lists, hashes,
-sets, sorted sets, bitmaps, HyperLogLog, geospatial queries, streams with
-consumer groups, transactions with `WATCH`, local Pub/Sub, TTLs, ten eviction
-policies, and a partial `INFO` surface.
+`0.1.0-alpha.3` preview covers strings and cache commands, lists, hashes,
+sets, sorted sets, bitmaps, HyperLogLog, geospatial queries, sparse arrays,
+vector sets with exact search, streams with consumer groups, transactions
+with `WATCH`, local Pub/Sub, TTLs, ten eviction policies, and partial `INFO`
+and latency reporting.
 
 Optional persistence is in place: ReRu snapshots, a single-file AOF with
 manual background rewrite, and a subset of Redis RDB. ReRu-to-ReRu
@@ -32,8 +33,8 @@ from upstream documentation; the project does not translate Redis source.
 ## Work remaining
 
 1. Complete remaining list options and newer stream features: reference-aware
-   trimming/deletion, IDMP, negative acknowledgements and CLAIM reads. Add FIFO
-   waiter ordering and disconnect cancellation for blocking commands.
+   trimming/deletion, IDMP, negative acknowledgements and CLAIM reads. Extend
+   disconnect cleanup to blocked clients with large buffered pipelines.
 2. Expand sorted sets, bitmaps, and geospatial indexing; extend hashes and
    sets with remaining command options. Existing scans, random
    access, moves and set algebra still need broader compatibility tests.
@@ -69,8 +70,8 @@ from upstream documentation; the project does not translate Redis source.
   not process memory. Bitmap values have a 64 MiB growth cap.
 - Ten maxmemory policies are available. ReRu's memory accounting, LRU/LFU
   algorithms, INFO output, and most CONFIG parameters are not Redis exact.
-- Blocking list operations wake waiting clients, but Redis's FIFO waiter
-  ordering is not implemented yet.
+- Blocking operations use FIFO queues. Disconnect cleanup has a known gap for
+  [large buffered pipelines](https://github.com/mansiverma897993/ReRu/issues/313).
 - This project is not a production Redis replacement at this stage.
 
 Upstream references: <https://github.com/redis/redis> and
