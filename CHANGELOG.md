@@ -30,6 +30,7 @@ Because ReRu is pre-1.0, minor versions may include breaking changes.
 
 ### Added
 
+- Added `SLOWLOG HELP` and `LATENCY HELP` for supported diagnostic subcommands.
 - Added `CLUSTER COUNTKEYSINSLOT` and `CLUSTER GETKEYSINSLOT`, so an operator can
   list a slot's keys in batches during manual resharding. Expired keys are not
   reported, and an importing node includes keys written to it with `ASKING`.
