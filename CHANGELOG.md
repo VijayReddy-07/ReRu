@@ -44,6 +44,10 @@ Because ReRu is pre-1.0, minor versions may include breaking changes.
   `0`, disabled), closing idle clients and freeing their client-limit slots.
   Active commands, blocked clients, Pub/Sub subscribers, and replica links are
   exempt, and runtime changes apply to existing connections.
+- Added `CLUSTER INFO` and `CLUSTER NODES` in two-node cluster mode, reporting
+  slot ownership, `myself,master`/`master` flags, and local migrating/importing
+  slots. Gossip message counters, bus port, ping/pong timestamps, failure
+  counts, and failover epochs are documented as fixed or omitted.
 - Added nonblocking `LMOVEM` for atomic batch moves between lists, with
   `COUNT`, `EXACTLY`, `OBO` and `BULK`. `BLMOVEM` is not implemented.
 - Added `SORT` and `SORT_RO` for lists, sets and sorted sets with `ASC`, `DESC`,

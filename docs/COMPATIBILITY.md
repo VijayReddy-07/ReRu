@@ -31,7 +31,7 @@ tests; it does not certify complete compatibility with Redis.
 | Server time | `TIME` | Epoch seconds and microseconds as RESP2 bulk strings |
 | Persistence | `SAVE`, `BGSAVE`, `LASTSAVE`, `DUMP`, `RESTORE`, `BGREWRITEAOF` | Initial Redis RDB interoperability; supported values, key and hash field expiry, checksums, REPLACE/ABSTTL; manual single-file AOF compaction |
 | Command introspection | [`COMMAND`](https://redis.io/docs/latest/commands/command/), `COMMAND COUNT`, `COMMAND INFO` | Lists ReRu's implemented command metadata, counts entries, or looks up names |
-| Two-node Cluster | `CLUSTER KEYSLOT`, `CLUSTER SHARDS`, `CLUSTER SLOTS`, `CLUSTER SETSLOT`, `CLUSTER COUNTKEYSINSLOT`, `CLUSTER GETKEYSINSLOT`, `ASKING`, `MIGRATE` | Manual slot migration and binary-safe ReRu-to-ReRu key transfer, ASK/MOVED/TRYAGAIN, persistent ownership with `--cluster-state`; no gossip or failover |
+| Two-node Cluster | `CLUSTER INFO`, `CLUSTER KEYSLOT`, `CLUSTER NODES`, `CLUSTER SHARDS`, `CLUSTER SLOTS`, `CLUSTER SETSLOT`, `CLUSTER COUNTKEYSINSLOT`, `CLUSTER GETKEYSINSLOT`, `ASKING`, `MIGRATE` | Manual slot migration and binary-safe ReRu-to-ReRu key transfer, ASK/MOVED/TRYAGAIN, persistent ownership with `--cluster-state`; no gossip or failover |
 
 `GEOHASH key` and `GEOPOS key` return an empty array when no members are
 provided. Omitting the key returns an arity error, and a non-sorted-set key
@@ -55,7 +55,7 @@ entries, and `COMMAND COUNT` counts those entries. Redis documents
 [`XINFO HELP`](https://redis.io/docs/latest/commands/xinfo-help/) return RESP2
 arrays of simple strings with ReRu's supported stream syntax.
 
-ReRu lists **286 commands and subcommands**. Of these, **278 match (60.6%)** the
+ReRu lists **288 commands and subcommands**. Of these, **280 match (61%)** the
 459 entries in the pinned Redis 8.10.2 command JSON inventory. The other eight
 are vector commands absent from that inventory. This measures command names.
 Run
@@ -1068,7 +1068,22 @@ Two `--cluster-node ID@IP:PORT@START-END` flags opt in to an initial two-primary
 slot map. IDs are 40 hexadecimal characters; the ranges must partition all
 16,384 slots and one endpoint must match the local listener. `CLUSTER KEYSLOT`
 uses CRC16/XMODEM and Redis hash tags. `CLUSTER SHARDS` and `CLUSTER SLOTS`
-report both configured owners as RESP2 arrays. Keyed commands are served only
+report both configured owners as RESP2 arrays. `CLUSTER NODES` returns the
+Redis line-oriented bulk string with each node's ID, `IP:PORT@0` endpoint,
+`myself,master` or `master` flags, `-` primary ID, `0` ping/pong/epoch values,
+`connected` link state, owned slot numbers and ranges, and local
+`[slot->-target]` migrating or `[slot-<-source]` importing entries on the
+`myself` line. `CLUSTER INFO` returns a CRLF-delimited bulk string with
+`cluster_state:ok`, `cluster_slots_assigned`, `cluster_slots_ok`,
+`cluster_slots_pfail:0`, `cluster_slots_fail:0`, `cluster_known_nodes`,
+`cluster_size`, `cluster_current_epoch:0`, and `cluster_my_epoch:0`. Because
+ReRu has no gossip bus, failure detector, failover epochs, or atomic slot
+migration jobs, the cluster bus port, ping/pong timestamps, failure counts, and
+epochs are fixed at `0`, link state is fixed at `connected`, and
+`cluster_stats_messages_*`, `total_cluster_links_buffer_limit_exceeded`, and
+`cluster_slot_migration_*` fields are omitted. When cluster mode is disabled,
+`CLUSTER INFO` and `CLUSTER NODES` return
+`ERR This instance has cluster support disabled`. Keyed commands are served only
 by their slot owner; a request to the other node receives `MOVED`. Multi-key
 commands and queued transactions spanning slots receive `CROSSSLOT` before
 mutating data. Persisted keys outside owned or importing slots cause startup
@@ -1117,8 +1132,10 @@ comparison checked four slot vectors, the RESP2 topology shape, `MOVED`,
 interoperability remains untested.
 
 Behavior references: [cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/),
+[CLUSTER INFO](https://redis.io/docs/latest/commands/cluster-info/),
 [CLUSTER KEYSLOT](https://redis.io/docs/latest/commands/cluster-keyslot/),
-[CLUSTER SHARDS](https://redis.io/docs/latest/commands/cluster-shards/), and
+[CLUSTER NODES](https://redis.io/docs/latest/commands/cluster-nodes/),
+[CLUSTER SHARDS](https://redis.io/docs/latest/commands/cluster-shards/),
 [CLUSTER SLOTS](https://redis.io/docs/latest/commands/cluster-slots/),
 [CLUSTER SETSLOT](https://redis.io/docs/latest/commands/cluster-setslot/),
 [CLUSTER COUNTKEYSINSLOT](https://redis.io/docs/latest/commands/cluster-countkeysinslot/),
