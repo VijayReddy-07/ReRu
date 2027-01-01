@@ -23,6 +23,8 @@ Because ReRu is pre-1.0, minor versions may include breaking changes.
 
 ### Added
 
+- Added SLOWLOG HELP and LATENCY HELP for supported diagnostic subcommands.
+
 - Added nonblocking `LMOVEM` for atomic batch moves between lists, with
   `COUNT`, `EXACTLY`, `OBO` and `BULK`. `BLMOVEM` is not implemented.
 - Added `XGROUP HELP` and `XINFO HELP`, listing the stream syntax ReRu supports.

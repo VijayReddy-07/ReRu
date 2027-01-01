@@ -190,6 +190,16 @@ pub fn bulk(value: &[u8]) -> Vec<u8> {
     response
 }
 
+pub fn help(lines: &[&str]) -> Vec<u8> {
+    let mut reply = format!("*{}\r\n", lines.len());
+    for line in lines {
+        reply.push('+');
+        reply.push_str(line);
+        reply.push_str("\r\n");
+    }
+    reply.into_bytes()
+}
+
 pub fn array(values: &[Vec<u8>]) -> Vec<u8> {
     let mut response = format!("*{}\r\n", values.len()).into_bytes();
     for value in values {

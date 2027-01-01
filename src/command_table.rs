@@ -127,6 +127,7 @@ const COMMANDS: &[&str] = &[
     "info",
     "keys",
     "lastsave",
+    "latency|help",
     "latency|history",
     "latency|latest",
     "latency|reset",
@@ -195,6 +196,7 @@ const COMMANDS: &[&str] = &[
     "sinterstore",
     "sismember",
     "slowlog|get",
+    "slowlog|help",
     "slowlog|len",
     "slowlog|reset",
     "smembers",
@@ -327,7 +329,7 @@ fn metadata(name: &str) -> Metadata {
         | "latency|reset" | "object" | "memory" | "slowlog" => -2,
         "client|unblock" => -3,
         "slowlog|get" => -2,
-        "slowlog|len" | "slowlog|reset" => 2,
+        "slowlog|len" | "slowlog|reset" | "slowlog|help" | "latency|help" => 2,
         "config|get" | "memory|usage" => -3,
         "config|set" => -4,
         "acl|whoami" | "xgroup|help" | "xinfo|help" => 2,
@@ -394,7 +396,9 @@ fn metadata(name: &str) -> Metadata {
         | "latency|latest" | "latency|reset" | "slowlog" | "slowlog|get" | "slowlog|len"
         | "slowlog|reset" | "xgroup" | "xinfo" | "lmpop" | "blmpop" | "zmpop" | "bzmpop"
         | "sintercard" | "sunioncard" | "sdiffcard" | "zintercard" | "zdiff" | "zinter"
-        | "zunion" | "memory" | "xgroup|help" | "xinfo|help" => (0, 0, 0),
+        | "zunion" | "memory" | "xgroup|help" | "xinfo|help" | "slowlog|help" | "latency|help" => {
+            (0, 0, 0)
+        }
         "copy" | "rename" | "renamenx" | "smove" | "lmove" | "lmovem" | "blmove" | "rpoplpush"
         | "brpoplpush" | "zrangestore" | "lcs" => (1, 2, 1),
         "geosearchstore" => (1, 2, 1),
