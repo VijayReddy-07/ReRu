@@ -179,6 +179,7 @@ const COMMANDS: &[&str] = &[
     "renamenx",
     "replicaof",
     "restore",
+    "role",
     "rpop",
     "rpoplpush",
     "rpush",
@@ -390,6 +391,7 @@ fn metadata(name: &str) -> Metadata {
         "getbit" => 3,
         "llen" => 2,
         "replicaof" => 3,
+        "role" => 1,
         _ => crate::arrays::arity(name.as_bytes())
             .unwrap_or_else(|| panic!("missing command arity metadata: {name}")),
     };
@@ -404,8 +406,8 @@ fn metadata(name: &str) -> Metadata {
         | "config|get" | "config|resetstat" | "config|set" | "discard" | "dbsize" | "echo"
         | "exec" | "flushall" | "flushdb" | "hello" | "info" | "keys" | "lastsave" | "multi"
         | "object" | "ping" | "pubsub" | "punsubscribe" | "psubscribe" | "publish" | "quit"
-        | "randomkey" | "replicaof" | "reset" | "save" | "scan" | "select" | "subscribe"
-        | "time" | "unwatch" | "unsubscribe" | "xread" | "xreadgroup" | "latency"
+        | "randomkey" | "replicaof" | "reset" | "role" | "save" | "scan" | "select"
+        | "subscribe" | "time" | "unwatch" | "unsubscribe" | "xread" | "xreadgroup" | "latency"
         | "latency|history" | "latency|latest" | "latency|reset" | "slowlog" | "slowlog|get"
         | "slowlog|len" | "slowlog|reset" | "xgroup" | "xinfo" | "lmpop" | "blmpop" | "zmpop"
         | "bzmpop" | "sintercard" | "sunioncard" | "sdiffcard" | "zintercard" | "zdiff"

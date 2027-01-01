@@ -10,6 +10,8 @@ Because ReRu is pre-1.0, minor versions may include breaking changes.
 
 ### Changed
 
+- The replica handshake is now `REPLSYNC <port>`, so a primary can report each
+  replica's listening port. Upgrade primaries before replicas.
 - Nonblocking stream reads no longer probe the client socket; blocking XREAD
   checks for disconnects outside the command gate and dataset lock.
 - `UNLINK`, `FLUSHDB ASYNC`, and `FLUSHALL ASYNC` free large values on a
@@ -30,6 +32,9 @@ Because ReRu is pre-1.0, minor versions may include breaking changes.
 
 ### Added
 
+- Added `ROLE` and the `INFO replication` section, which report a server's role,
+  its primary and link status, and its connected replicas. ReRu keeps no
+  replication offsets.
 - Added `CLUSTER COUNTKEYSINSLOT` and `CLUSTER GETKEYSINSLOT`, so an operator can
   list a slot's keys in batches during manual resharding. Expired keys are not
   reported, and an importing node includes keys written to it with `ASKING`.
@@ -123,9 +128,6 @@ Because ReRu is pre-1.0, minor versions may include breaking changes.
 
 ### Fixed
 
-- `XGROUP DESTROY` returns Redis's missing-key error when the stream key does
-  not exist, while still returning `0` when the stream exists but the group is
-  absent.
 - AOF replay now accepts rewritten commands that exceed the client byte
   limit after `RENAME` or `COPY` gives a large item a longer key.
 - The Docker image builds again. It had failed since the benchmark suite was
