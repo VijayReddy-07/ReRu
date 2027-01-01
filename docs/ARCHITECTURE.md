@@ -85,6 +85,7 @@ authentication settings, and the pub/sub hub.
 | `protocol.rs` | RESP2 reader and reply writers; size and argument limits |
 | `connection.rs` | `HELLO`, `SELECT`, `CLIENT`, `RESET`, per-socket metadata |
 | `command_stats.rs` | Lock-free per-command counters and latency histograms for `INFO commandstats`, `INFO latencystats`, and `LATENCY HISTOGRAM` |
+| `lazy_free.rs` | Background thread and bounded queue that free values removed by `UNLINK` and `ASYNC` flushes |
 | `latency.rs` | Command latency threshold, per-second spike samples, and `LATENCY` inspection/reset commands |
 | `cache.rs` | String and cache commands, conditional writes, expiry on access |
 | `list_ops.rs` | List commands and blocking pops/moves |
@@ -133,6 +134,10 @@ parsed command and the store, and return raw RESP bytes.
 6. After a mutating command, `record_write` updates watch registrations,
    `is_mutating` decides whether persistence runs, and `save_and_publish`
    writes the snapshot/AOF and forwards the change to replicas.
+7. Values removed by `UNLINK` or an `ASYNC` flush are parked in `lazy_free.rs`
+   while the locks are held. The guard that holds the command gate collects them,
+   releases the gate, then hands them to the `lazy-free` thread. The client
+   thread frees them if the queue is full or the thread is gone.
 
 Cluster mode stores per-slot ownership and local migration state in a separate
 atomic `--cluster-state` file. A client connection carries one-command `ASKING`

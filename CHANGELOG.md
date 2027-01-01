@@ -12,6 +12,9 @@ Because ReRu is pre-1.0, minor versions may include breaking changes.
 
 - Nonblocking stream reads no longer probe the client socket; blocking XREAD
   checks for disconnects outside the command gate and dataset lock.
+- `UNLINK`, `FLUSHDB ASYNC`, and `FLUSHALL ASYNC` free large values on a
+  background thread, so other clients no longer wait for it. `DEL` and the
+  synchronous flush modes are unchanged.
 - `GEOHASH key` and `GEOPOS key` now return an empty array when no
   members are supplied, while retaining wrong-type and missing-argument errors.
 - Blocked list and sorted-set commands serve eligible clients in per-key FIFO
@@ -27,6 +30,7 @@ Because ReRu is pre-1.0, minor versions may include breaking changes.
 
 ### Added
 
+- `CONFIG HELP` and `PUBSUB HELP` list supported subcommands and their syntax.
 - Added `REPLICAOF NO ONE` and `REPLICAOF host port` to promote, demote and
   retarget a running server. Demotion releases blocked writers with `READONLY`
   and closes downstream replica links.
