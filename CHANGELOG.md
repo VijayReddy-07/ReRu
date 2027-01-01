@@ -17,6 +17,9 @@ Because ReRu is pre-1.0, minor versions may include breaking changes.
   synchronous flush modes are unchanged.
 - `GEOHASH key` and `GEOPOS key` now return an empty array when no
   members are supplied, while retaining wrong-type and missing-argument errors.
+- Unknown command errors now include the command name and a bounded preview of
+  leading arguments (matching Redis 8.10.2, with 128-byte limits and CR/LF
+  sanitized to spaces), both directly and at queue time inside `MULTI`.
 - Blocked list and sorted-set commands serve eligible clients in per-key FIFO
   order. Blocking stream reads use the same ordering, with independent wait
   queues for each consumer group. `INFO clients` reports `blocked_clients`.
