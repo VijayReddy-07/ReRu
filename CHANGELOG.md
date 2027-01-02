@@ -8,6 +8,12 @@ Because ReRu is pre-1.0, minor versions may include breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- Added native JSON documents with root-level JSON.SET, JSON.GET and JSON.DEL.
+  Documents preserve key expiry and survive ReRu snapshots, AOF rewrite/replay
+  and replication. Redis RDB and DUMP/RESTORE exclude JSON documents (#240).
+
 ### Fixed
 
 - A disconnected client can no longer take data when a large pipeline hides
