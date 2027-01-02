@@ -112,7 +112,7 @@ for the combined argument bytes in one command. The parser initially allocates
 capacity for at most 1,024 arguments to avoid a large upfront allocation; this
 initial allocation limit is separate from the maximum accepted argument count.
 The combined-byte limit is also covered by
-`protocol::tests::rejects_a_command_whose_arguments_exceed_the_total_limit`.
+`protocol::tests::rejects_counts_and_bulk_lengths_against_the_configured_limits`.
 Any panic fails the run.
 
 `fuzz/corpus/resp_parser/` holds the seed corpus, which is committed and covers
