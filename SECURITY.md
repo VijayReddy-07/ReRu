@@ -8,8 +8,8 @@ release exists, in the newest published pre-release.
 | Version | Supported |
 | --- | --- |
 | `main` (unreleased) | Yes |
-| `0.1.0-alpha.2` | Best effort |
-| `0.1.0-alpha.1` | No; upgrade to the newest preview |
+| `0.1.0-alpha.3` | Best effort |
+| `0.1.0-alpha.2` and earlier | Upgrade to the newest preview |
 
 ## Reporting a vulnerability
 
@@ -35,7 +35,7 @@ days. We will coordinate a disclosure date with you before publishing details.
 
 ## Scope
 
-ReRu listens on `127.0.0.1` only and is designed for local development. Issues
+ReRu binds to `127.0.0.1` by default and is designed for local development. Issues
 that matter most:
 
 - Authentication bypass or credential leakage with `--requirepass`

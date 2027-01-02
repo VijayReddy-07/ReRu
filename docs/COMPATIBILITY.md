@@ -10,6 +10,7 @@ tests; it does not certify complete compatibility with Redis.
 | Sparse arrays | `ARSET`, `ARMSET`, `ARGET`, `ARMGET`, `ARDEL`, `ARDELRANGE`, `ARLEN`, `ARCOUNT`, `ARNEXT`, `ARSEEK`, `ARINSERT`, `ARRING`, `ARGETRANGE`, `ARSCAN`, `ARLASTITEMS`, `AROP`, `ARGREP`, `ARINFO` | Binary-safe sparse positions, independent insertion cursor, ring resizing, ranges, scanning, numeric/bitwise aggregates and text predicates |
 | Connection | `PING`, `ECHO`, `HELLO`, `SELECT`, `RESET`, `CLIENT HELP`, `CLIENT ID`, `CLIENT SETNAME`, `CLIENT GETNAME`, `CLIENT SETINFO`, `CLIENT INFO`, `CLIENT KILL`, `CLIENT LIST`, `CLIENT REPLY`, `CLIENT UNBLOCK` | RESP2 handshake, optional inline authentication/name, database 0 selection, live connection listing, targeted disconnects, release of blocked clients by ID with the timeout or error reason, reply suppression and context reset |
 | Strings/cache | `SET`, `GET`, `INCR`, `GETEX`, `GETDEL`, `MGET`, `MSET`, `MSETNX`, `APPEND`, `STRLEN`, `SETNX`, `SETEX`, `PSETEX`, `GETSET`, `INCRBY`, `INCRBYFLOAT`, `DECR`, `DECRBY`, `GETRANGE`, `SUBSTR`, `SETRANGE`, `LCS` | Binary values; SET NX/XX/GET/EX/PX/EXAT/PXAT/KEEPTTL; GETEX expiry/PERSIST; multi-key access, numeric arithmetic and byte ranges; longest common subsequence with LEN/IDX/MINMATCHLEN/WITHMATCHLEN |
+| JSON documents | `JSON.SET`, `JSON.GET`, `JSON.DEL` | Native root documents, NX/XX writes, key TTLs, ReRu snapshots, single-file AOF and replication |
 | Lists | `RPUSH`, `LPUSH`, `LPUSHX`, `RPUSHX`, `LRANGE`, `LLEN`, `LINDEX`, `LSET`, `LINSERT`, `LTRIM`, `LREM`, `LPOS`, `LPOP`, `RPOP`, `RPOPLPUSH`, `LMOVE`, `LMOVEM`, `BLPOP`, `BRPOP`, `BLMOVE`, `BRPOPLPUSH`, `LMPOP`, `BLMPOP` | Multiple elements, negative indexes, edits, moves, position search, single/multi-key blocking pops and moves with timeout |
 | Streams | `XADD`, `XRANGE`, `XREVRANGE`, `XREAD`, `XLEN`, `XDEL`, `XTRIM`, `XGROUP CREATE`, `XGROUP SETID`, `XGROUP DESTROY`, `XGROUP CREATECONSUMER`, `XGROUP DELCONSUMER`, `XREADGROUP`, `XACK`, `XPENDING`, `XCLAIM`, `XAUTOCLAIM`, `XINFO GROUPS`, `XINFO CONSUMERS`, `XINFO STREAM`, `XSETID`, `XGROUP HELP`, `XINFO HELP` | IDs, ranges, deletion, exact trimming, blocking reads, consumer groups, pending entries, acknowledgement, claiming and diagnostics; XADD NOMKSTREAM/MAXLEN/MINID. XRANGE with COUNT 0 or a negative count returns a null array for an existing stream and an empty array for a missing key; XREAD/XREADGROUP treat COUNT 0 or a negative count as unlimited |
 | Hashes | `HSET`, `HMSET`, `HSETNX`, `HGET`, `HGETDEL`, `HMGET`, `HGETALL`, `HDEL`, `HEXISTS`, `HLEN`, `HKEYS`, `HVALS`, `HINCRBY`, `HINCRBYFLOAT`, `HSTRLEN`, `HRANDFIELD`, `HSCAN`, `HEXPIRE`, `HPEXPIRE`, `HEXPIREAT`, `HPEXPIREAT`, `HTTL`, `HPTTL`, `HEXPIRETIME`, `HPEXPIRETIME`, `HPERSIST`, `HGETEX`, `HSETEX` | Binary fields/values, multiple field updates, missing-field nil replies, increments, cursor iteration, per-field expiry and conditional TTL changes; HSETEX/HGETEX/HEXPIRE accept options before or after FIELDS, field deadlines use Redis's 46-bit millisecond cap, HTTL rounds up, and HEXPIRETIME rounds the absolute second up |
@@ -55,9 +56,10 @@ entries, and `COMMAND COUNT` counts those entries. Redis documents
 [`XINFO HELP`](https://redis.io/docs/latest/commands/xinfo-help/) return RESP2
 arrays of simple strings with ReRu's supported stream syntax.
 
-ReRu lists **289 commands and subcommands**. Of these, **281 match (61.2%)** the
-459 entries in the pinned Redis 8.10.2 command JSON inventory. The other eight
-are vector commands absent from that inventory. This measures command names.
+ReRu lists **291 commands and subcommands**. Of these, **280 match (61%)** the
+459 entries in the pinned Redis 8.10.2 command JSON inventory. This reference
+inventory excludes the eight vector commands and the three JSON module commands.
+This measures command names.
 Run
 `powershell -File scripts/command_coverage.ps1 -RedisSource PATH_TO_REDIS_8_10_2`
 from the repository root to reproduce the count. Many options and error cases
@@ -75,10 +77,12 @@ nonempty sorted-set key, pop in score order, and delete an emptied key.
 Blocking forms share FIFO ordering per sorted-set key and return immediately
 inside MULTI/EXEC. Waiters leave the queue on completion, timeout, disconnect,
 or `CLIENT UNBLOCK`. `INFO clients` includes the current `blocked_clients` count.
-A client that disconnects while blocked takes no data, and commands it sent
-during the wait do not run. This holds for up to about 1 MiB sent during the
-wait. Beyond that, ReRu does not see the disconnect until the wait ends, so the
-client can still take data and its commands can run.
+While a client is blocked, ReRu's disconnect probe buffers up to 1 MiB of
+input, including RESP framing. A live client at the limit keeps its place.
+Queued commands run in order after the blocking reply. If the probe reads
+another byte beyond the limit, ReRu cancels the wait and closes the connection
+even if the client is still connected. As with a disconnect, the waiter takes
+no data and queued commands do not run. This limit is specific to ReRu.
 A type change on a watched key does not wake a blocked list or XREAD client;
 only a value of the expected type does. Once data is available, the scan still
 reports WRONGTYPE when an earlier key in the list has another type, and XREAD
@@ -526,6 +530,31 @@ when entries disappear. The ID survives ReRu snapshots and AOF replay.
 Approximate trimming (`~`), `LIMIT`, reference-aware trimming options, and newer
 stream features remain unimplemented. New stream snapshots use a revised type
 tag; new builds read older tags, but older builds cannot read new snapshots.
+
+## JSON documents
+
+`JSON.SET key $ value [NX|XX]` creates or replaces a document and retains the
+key's expiry. `JSON.GET key` returns a RESP2 bulk string containing compact JSON.
+`JSON.GET key $` wraps the document in a JSON array inside the bulk string.
+An absent key returns a null bulk string in both forms. JSON null is a stored
+document, so it returns the text `null` or `[null]` respectively.
+`JSON.DEL key [$]` removes the document and returns 1 if it existed.
+All three commands also accept the legacy root alias `.`.
+`TYPE` reports `ReJSON-RL`, and `OBJECT ENCODING` reports `raw`.
+
+Root commands accept UTF-8 objects, arrays and scalars. ReRu caps both input
+and compact output at 1 MiB and allows up to 64 nested containers. Nested
+paths, multiple paths, and formatting options such as INDENT, NEWLINE and
+SPACE return an error. Decimal input uses Rust's finite binary64 conversion,
+which can round differently from Redis at binary64 rounding boundaries.
+
+Documents use the existing key-level TTL, copy, rename, WATCH and eviction
+paths. ReRu snapshots, AOF rewrite and replay, and ReRu replication preserve
+the native type. RDB export and DUMP reject JSON keys, and RDB loading and
+RESTORE reject Redis module values, including JSON.
+[JSON.SET](https://redis.io/docs/latest/commands/json.set/) ·
+[JSON.GET](https://redis.io/docs/latest/commands/json.get/) ·
+[JSON.DEL](https://redis.io/docs/latest/commands/json.del/)
 
 ## Vector sets
 

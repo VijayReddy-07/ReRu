@@ -8,6 +8,20 @@ Because ReRu is pre-1.0, minor versions may include breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- Added native JSON documents with root-level JSON.SET, JSON.GET and JSON.DEL.
+  Documents preserve key expiry and survive ReRu snapshots, AOF rewrite/replay
+  and replication. Redis RDB and DUMP/RESTORE exclude JSON documents (#240).
+
+### Fixed
+
+- A disconnected client can no longer take data when a large pipeline hides
+  the disconnect. If the probe reads more than 1 MiB while blocked, ReRu
+  cancels the wait and closes the connection, even for a live client (#313).
+
+## [0.1.0-alpha.3] - 2027-01-01
+
 ### Changed
 
 - The replica handshake is now `REPLSYNC <port>`, so a primary can report each
@@ -454,6 +468,7 @@ First public preview. Experimental; not a production Redis replacement.
 - Blocking commands do not yet implement Redis FIFO waiter ordering.
 - Memory limits use a logical dataset estimate, not process RSS.
 
-[Unreleased]: https://github.com/mansiverma897993/ReRu/compare/v0.1.0-alpha.2...HEAD
+[Unreleased]: https://github.com/mansiverma897993/ReRu/compare/v0.1.0-alpha.3...HEAD
+[0.1.0-alpha.3]: https://github.com/mansiverma897993/ReRu/releases/tag/v0.1.0-alpha.3
 [0.1.0-alpha.2]: https://github.com/mansiverma897993/ReRu/releases/tag/v0.1.0-alpha.2
 [0.1.0-alpha.1]: https://github.com/mansiverma897993/ReRu/releases/tag/v0.1.0-alpha.1

@@ -17,6 +17,7 @@ mod eviction;
 mod expiry;
 mod geo;
 mod hyperloglog;
+mod json_documents;
 mod keyspace;
 mod latency;
 mod lazy_free;
@@ -55,6 +56,7 @@ enum Value {
     SortedSet(sorted_sets::SortedSet),
     VectorSet(vector_sets::VectorSet),
     Array(arrays::SparseArray),
+    JsonDocument(json_documents::Document),
 }
 
 /// A key deadline: the monotonic instant used for expiry decisions and the
@@ -314,6 +316,7 @@ fn is_mutating(command: &[Vec<u8>]) -> bool {
         || cache::is_mutating(command)
         || geo::is_mutating(command)
         || arrays::is_mutating(command)
+        || json_documents::is_mutating(command)
         || list_ops::is_mutating(command)
         || hyperloglog::is_mutating(command)
         || bitmaps::is_mutating(command)
@@ -368,6 +371,7 @@ fn record_write(store: &Store, command: &[Vec<u8>], response: &[u8]) {
         || rdb::valid_arity(command).is_some()
         || geo::valid_arity(command).is_some()
         || arrays::valid_arity(command).is_some()
+        || json_documents::handles(command)
         || list_ops::valid_arity(command).is_some()
         || hyperloglog::valid_arity(command).is_some()
         || bitmaps::valid_arity(command).is_some()
@@ -1381,6 +1385,8 @@ fn execute_command(
         response
     } else if let Some(response) = rdb::execute(command, store) {
         response
+    } else if let Some(response) = json_documents::execute(command, store) {
+        response
     } else if let Some(response) = arrays::execute(command, store) {
         response
     } else if let Some(response) = geo::execute(command, store) {
@@ -1768,6 +1774,7 @@ fn execute_command(
                 Some(Value::SortedSet(_)) => b"+zset\r\n".to_vec(),
                 Some(Value::VectorSet(_)) => b"+vectorset\r\n".to_vec(),
                 Some(Value::Array(_)) => b"+array\r\n".to_vec(),
+                Some(Value::JsonDocument(_)) => b"+ReJSON-RL\r\n".to_vec(),
                 None => b"+none\r\n".to_vec(),
             }
         }
@@ -2487,7 +2494,11 @@ fn handle_client(mut stream: TcpStream, store: Store) -> io::Result<()> {
             }
         } else if command[0].eq_ignore_ascii_case(b"XREADGROUP") {
             let probe = client.disconnect_probe()?;
-            stream_groups::blocking_read(&command, &store, &probe)?
+            let response = stream_groups::blocking_read(&command, &store, &probe)?;
+            if probe.killed() {
+                break;
+            }
+            response
         } else if command[0].eq_ignore_ascii_case(b"BLPOP")
             || command[0].eq_ignore_ascii_case(b"BRPOP")
             || command[0].eq_ignore_ascii_case(b"BLMOVE")
@@ -2516,6 +2527,11 @@ fn handle_client(mut stream: TcpStream, store: Store) -> io::Result<()> {
                 if let Err(error) = save_and_publish(&store) {
                     response = misconf(&error);
                 }
+            }
+            // A disconnect or input overflow cancels the wait. Don't send
+            // the internal null reply as if the command had timed out.
+            if probe.killed() {
+                break;
             }
             response
         } else {
