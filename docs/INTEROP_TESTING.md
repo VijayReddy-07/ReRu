@@ -106,12 +106,14 @@ cargo +nightly fuzz run resp_parser
 # Or bound it, which is enough for a smoke check.
 cargo +nightly fuzz run resp_parser -- -max_total_time=60
 ```
-
-The target parses up to eight commands per input and asserts the limits the
-server enforces: at most 1024 arguments, and at most 64 MiB per argument. The
-per-command total is not reachable from a fuzz input, so
-`protocol::tests::rejects_a_command_whose_arguments_exceed_the_total_limit`
-covers it instead. Any panic fails the run.
+The target parses up to eight commands per input and asserts the parser limits:
+at most 1,048,576 arguments, at most 256 MiB per argument, and at most 256 MiB
+for the combined argument bytes in one command. The parser initially allocates
+capacity for at most 1,024 arguments to avoid a large upfront allocation; this
+initial allocation limit is separate from the maximum accepted argument count.
+The combined-byte limit is also covered by
+`protocol::tests::rejects_a_command_whose_arguments_exceed_the_total_limit`.
+Any panic fails the run.
 
 `fuzz/corpus/resp_parser/` holds the seed corpus, which is committed and covers
 arrays, bulk-string lengths, two frames in one input, and truncated frames. It
