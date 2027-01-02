@@ -582,10 +582,6 @@ fn save_and_publish(store: &Store) -> io::Result<()> {
             let bytes = persistence::encode(&store.entries.lock().unwrap())?;
             persistence::save(path, &bytes)?;
         }
-        if let Some(path) = &store.snapshot_path {
-            let bytes = persistence::encode(&store.entries.lock().unwrap())?;
-            persistence::save(path, &bytes)?;
-        }
         publish_replica_delta(store, &changed_keys)
     })();
     if result.is_err() {
@@ -2986,7 +2982,7 @@ mod aof_rewrite_regression_tests {
                 ip: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
                 port: 0,
                 online: Arc::new(AtomicBool::new(false)),
-        });
+            });
         publish_replica_delta(&store, &[]).unwrap();
 
         assert!(matches!(
