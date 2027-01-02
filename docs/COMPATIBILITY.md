@@ -75,10 +75,12 @@ nonempty sorted-set key, pop in score order, and delete an emptied key.
 Blocking forms share FIFO ordering per sorted-set key and return immediately
 inside MULTI/EXEC. Waiters leave the queue on completion, timeout, disconnect,
 or `CLIENT UNBLOCK`. `INFO clients` includes the current `blocked_clients` count.
-A client that disconnects while blocked takes no data, and commands it sent
-during the wait do not run. This holds for up to about 1 MiB sent during the
-wait. Beyond that, ReRu does not see the disconnect until the wait ends, so the
-client can still take data and its commands can run.
+While a client is blocked, ReRu's disconnect probe buffers up to 1 MiB of
+input, including RESP framing. A live client at the limit keeps its place.
+Queued commands run in order after the blocking reply. If the probe reads
+another byte beyond the limit, ReRu cancels the wait and closes the connection
+even if the client is still connected. As with a disconnect, the waiter takes
+no data and queued commands do not run. This limit is specific to ReRu.
 A type change on a watched key does not wake a blocked list or XREAD client;
 only a value of the expected type does. Once data is available, the scan still
 reports WRONGTYPE when an earlier key in the list has another type, and XREAD

@@ -23,8 +23,7 @@ const READ_POLL: Option<Duration> = if cfg!(windows) {
     None
 };
 
-// Roughly the most input kept for a blocked client. A close behind more unread
-// data than this stays hidden until the wait ends.
+// A blocked client may queue this many bytes. Further input cancels the wait.
 const MAX_PENDING_INPUT: usize = 1024 * 1024;
 
 // A client that keeps sending must not hold up its own wait, or the waiters
@@ -406,13 +405,15 @@ impl<'a> DisconnectProbe<'a> {
         let mut chunk = [0; 4096];
         let started = Instant::now();
         let closed = loop {
-            if pending.len() >= MAX_PENDING_INPUT {
-                break is_closed(self.0.socket.peek(&mut chunk[..1]));
-            }
-            match (&self.0.socket).read(&mut chunk) {
+            // At the limit, still read one byte to distinguish an idle socket
+            // from overflow or EOF. Never append that extra byte.
+            let remaining = MAX_PENDING_INPUT - pending.len();
+            let size = remaining.clamp(1, chunk.len());
+            match (&self.0.socket).read(&mut chunk[..size]) {
+                Ok(count) if count > remaining => break true,
                 Ok(count) if count > 0 => {
                     pending.extend(&chunk[..count]);
-                    if started.elapsed() >= MAX_DRAIN_TIME {
+                    if pending.len() < MAX_PENDING_INPUT && started.elapsed() >= MAX_DRAIN_TIME {
                         break false;
                     }
                 }
