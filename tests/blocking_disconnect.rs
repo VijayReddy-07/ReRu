@@ -376,8 +376,6 @@ fn a_live_client_can_queue_exactly_one_mib_while_blocked() {
     worker.send(&[b"BLPOP", b"queue", b"0"]);
     wait_until_blocked(&mut writer);
     queue_set(&mut worker, INPUT_LIMIT);
-    // Give the probe time to reach the limit and poll an idle socket.
-    std::thread::sleep(Duration::from_millis(100));
     assert_eq!(writer.call(&[b"EXISTS", b"after-close"]), integer(0));
     assert_eq!(writer.call(&[b"RPUSH", b"queue", b"job"]), integer(1));
     assert_eq!(worker.read(), array(vec![bulk(b"queue"), bulk(b"job")]));

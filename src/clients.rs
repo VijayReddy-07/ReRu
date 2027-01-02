@@ -519,3 +519,39 @@ impl Drop for Permit {
         self.0.active.fetch_sub(1, Ordering::Relaxed);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::TcpListener;
+
+    #[test]
+    fn a_full_pending_buffer_keeps_an_idle_client_until_the_next_byte() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let local = listener.local_addr().unwrap();
+        let mut sender = TcpStream::connect(local).unwrap();
+        let (socket, peer) = listener.accept().unwrap();
+        let registry = Registry::default();
+        let registration = registry.register(1, peer, local, &socket).unwrap();
+        let probe = registration.disconnect_probe().unwrap();
+        let _blocked = probe.begin_block();
+        let pending = &registration.client.pending;
+        pending.lock().unwrap().resize(MAX_PENDING_INPUT, b'x');
+
+        assert!(!probe.disconnected());
+        assert!(!probe.killed());
+        assert_eq!(pending.lock().unwrap().len(), MAX_PENDING_INPUT);
+
+        sender.write_all(b"!").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !probe.disconnected() {
+            assert!(
+                Instant::now() < deadline,
+                "overflow did not cancel the wait"
+            );
+        }
+        assert!(probe.killed());
+        assert_eq!(pending.lock().unwrap().len(), MAX_PENDING_INPUT);
+    }
+}
