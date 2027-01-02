@@ -543,9 +543,7 @@ pub(crate) fn publish_replica_delta(store: &Store, changed_keys: &[Vec<u8>]) -> 
     match bytes {
         Ok(bytes) => {
             let update: Arc<[u8]> = bytes.into();
-            replicas.retain(|replica| {
-                replica.sender.try_send(Arc::clone(&update)).is_ok()
-            });
+            replicas.retain(|replica| replica.sender.try_send(Arc::clone(&update)).is_ok());
             Ok(())
         }
         Err(error) => {
@@ -584,7 +582,7 @@ fn save_and_publish(store: &Store) -> io::Result<()> {
             let bytes = persistence::encode(&store.entries.lock().unwrap())?;
             persistence::save(path, &bytes)?;
         }
-if let Some(path) = &store.snapshot_path {
+        if let Some(path) = &store.snapshot_path {
             let bytes = persistence::encode(&store.entries.lock().unwrap())?;
             persistence::save(path, &bytes)?;
         }
@@ -2979,11 +2977,15 @@ mod aof_rewrite_regression_tests {
         ));
         let store = make_store(&path);
         let (sender, receiver) = mpsc::sync_channel(1);
-        store.replicas.lock().unwrap().push(replication::Downstream {
-            sender,
-            ip: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
-            port: 0,
-            online: Arc::new(AtomicBool::new(false)),
+        store
+            .replicas
+            .lock()
+            .unwrap()
+            .push(replication::Downstream {
+                sender,
+                ip: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                port: 0,
+                online: Arc::new(AtomicBool::new(false)),
         });
         publish_replica_delta(&store, &[]).unwrap();
 

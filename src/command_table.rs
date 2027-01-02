@@ -415,9 +415,9 @@ fn metadata(name: &str) -> Metadata {
         | "xread" | "xreadgroup" | "latency" | "latency|history" | "latency|latest"
         | "latency|reset" | "slowlog" | "slowlog|get" | "slowlog|len" | "slowlog|reset"
         | "xgroup" | "xinfo" | "lmpop" | "blmpop" | "zmpop" | "bzmpop" | "sintercard"
-        | "sunioncard" | "sdiffcard" | "zintercard" | "zdiff" | "zinter" | "zunion"
-        | "memory" | "config|help" | "pubsub|help" | "xgroup|help" | "xinfo|help"
-        | "slowlog|help" | "latency|help" | "latency|histogram" => (0, 0, 0),
+        | "sunioncard" | "sdiffcard" | "zintercard" | "zdiff" | "zinter" | "zunion" | "memory"
+        | "config|help" | "pubsub|help" | "xgroup|help" | "xinfo|help" | "slowlog|help"
+        | "latency|help" | "latency|histogram" => (0, 0, 0),
         "copy" | "rename" | "renamenx" | "smove" | "lmove" | "lmovem" | "blmove" | "rpoplpush"
         | "brpoplpush" | "zrangestore" | "lcs" => (1, 2, 1),
         "geosearchstore" => (1, 2, 1),
